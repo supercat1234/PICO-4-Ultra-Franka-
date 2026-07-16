@@ -165,6 +165,8 @@ def test_installer_is_pinned_and_avoids_sample_full_setup():
     ).read_text()
 
     assert "v1.0.2" in script
+    assert "85bac4dbc1fd5cef42c74a160d9c30aa3491f122" in script
     assert "XRoboToolkit-PC-Service-Pybind" in script
-    assert "setup_ubuntu.sh" in script
+    assert "setup_ubuntu.sh" not in script
+    assert "conda install" not in script
     assert "setup_conda.sh" not in script

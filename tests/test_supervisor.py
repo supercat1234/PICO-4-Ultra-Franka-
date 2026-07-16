@@ -72,6 +72,7 @@ class FakeRecorder:
 
 class FakeGripper:
     accepted_target_width = 0.08
+    measured_width = 0.08
     last_error: Exception | None = None
 
     def submit(self, command: object) -> bool:

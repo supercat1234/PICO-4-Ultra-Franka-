@@ -44,6 +44,9 @@ class GripperProtocol(Protocol):
     def accepted_target_width(self) -> float: ...
 
     @property
+    def measured_width(self) -> float: ...
+
+    @property
     def last_error(self) -> Exception | None: ...
 
     def submit(self, command: object) -> bool: ...
@@ -67,15 +70,16 @@ def build_frame(
     task: str,
     *,
     applied_target: np.ndarray,
-    gripper_width: float,
+    measured_gripper_width: float,
+    target_gripper_width: float,
 ) -> dict[str, Any]:
     """Build one schema-complete frame from the exact applied safe target."""
     measured_action = matrix_to_action6(robot.pose)
     safe_action = matrix_to_action6(applied_target)
-    observation = np.concatenate((measured_action, [gripper_width])).astype(
+    observation = np.concatenate((measured_action, [measured_gripper_width])).astype(
         np.float32
     )
-    action = np.concatenate((safe_action, [gripper_width])).astype(np.float32)
+    action = np.concatenate((safe_action, [target_gripper_width])).astype(np.float32)
     return {
         "observation.state": observation,
         "action": action,
@@ -85,7 +89,7 @@ def build_frame(
             np.float32
         ),
         "diagnostic.robot.gripper_width": np.array(
-            [gripper_width], dtype=np.float32
+            [measured_gripper_width], dtype=np.float32
         ),
         "diagnostic.robot.timestamp_ns": np.array(
             [robot.timestamp_ns], dtype=np.int64
@@ -206,7 +210,10 @@ class TeleopSupervisor:
                         self.clock.monotonic_ns(),
                         self.task,
                         applied_target=self._applied_target,
-                        gripper_width=self._gripper_width(),
+                        measured_gripper_width=self._gripper_width("measured_width"),
+                        target_gripper_width=self._gripper_width(
+                            "accepted_target_width"
+                        ),
                     )
                 )
             except Exception as exc:
@@ -268,8 +275,8 @@ class TeleopSupervisor:
             return self._recording
         return bool(external)
 
-    def _gripper_width(self) -> float:
-        width = float(self.gripper.accepted_target_width)
+    def _gripper_width(self, attribute: str) -> float:
+        width = float(getattr(self.gripper, attribute))
         if not np.isfinite(width):
             raise ValueError("gripper target width must be finite")
         return width

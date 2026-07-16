@@ -1,4 +1,5 @@
 import threading
+from types import SimpleNamespace
 
 from franka_xr_teleop.gripper import GripperWorker
 from franka_xr_teleop.models import GripperCommand
@@ -10,6 +11,7 @@ class FakeGripper:
         self.thread_ids = []
         self.fail_grasp = fail_grasp
         self.grasp_result = grasp_result
+        self.width = 0.08
 
     def _record(self, call):
         self.calls.append(call)
@@ -17,6 +19,7 @@ class FakeGripper:
 
     def move(self, width, speed):
         self._record(("move", width, speed))
+        self.width = width
 
     def grasp(self, width, speed, force, epsilon_inner, epsilon_outer):
         self._record(
@@ -24,7 +27,12 @@ class FakeGripper:
         )
         if self.fail_grasp:
             raise RuntimeError("grasp failed")
+        self.width = width
         return self.grasp_result
+
+    def read_once(self):
+        self._record(("read_once",))
+        return SimpleNamespace(width=self.width)
 
     def stop(self):
         self._record(("stop",))
@@ -62,8 +70,12 @@ def test_gripper_worker_submits_each_state_change_once():
     assert not worker.submit(GripperCommand.GRASP)
     assert worker.wait_idle(timeout=1.0)
 
-    assert backend.calls == [("grasp", 0.0, 0.05, 20.0, 0.005, 0.08)]
+    assert backend.calls == [
+        ("grasp", 0.0, 0.05, 20.0, 0.005, 0.08),
+        ("read_once",),
+    ]
     assert worker.accepted_target_width == 0.0
+    assert worker.measured_width == 0.0
     worker.close()
 
 
@@ -78,7 +90,7 @@ def test_open_uses_configured_width_and_all_backend_calls_have_one_owner():
     assert worker.accepted_target_width == 0.08
     worker.close()
 
-    assert backend.calls == [("move", 0.08, 0.05), ("stop",)]
+    assert backend.calls == [("move", 0.08, 0.05), ("read_once",), ("stop",)]
     assert len(set(backend.thread_ids)) == 1
     assert backend.thread_ids[0] != main_thread_id
 
@@ -103,6 +115,7 @@ def test_failure_is_sticky_and_a_command_is_never_retried():
     assert backend.calls == [
         ("grasp", 0.0, 0.05, 20.0, 0.005, 0.08),
         ("move", 0.08, 0.05),
+        ("read_once",),
         ("stop",),
     ]
 

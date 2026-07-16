@@ -23,6 +23,8 @@ class GripperBackend(Protocol):
 
     def stop(self) -> object: ...
 
+    def read_once(self) -> object: ...
+
 
 _STOP = object()
 
@@ -39,6 +41,7 @@ class GripperWorker:
         force: float,
         epsilon_inner: float,
         epsilon_outer: float,
+        initial_width: float | None = None,
     ) -> None:
         self._backend = backend
         self._max_width = max_width
@@ -60,6 +63,7 @@ class GripperWorker:
         self._pending = 0
         self._accepted_command: GripperCommand | None = None
         self._accepted_target_width = max_width
+        self._measured_width = max_width if initial_width is None else initial_width
         self._last_error: Exception | None = None
 
     @property
@@ -71,6 +75,11 @@ class GripperWorker:
     def last_error(self) -> Exception | None:
         with self._lock:
             return self._last_error
+
+    @property
+    def measured_width(self) -> float:
+        with self._lock:
+            return self._measured_width
 
     @property
     def is_alive(self) -> bool:
@@ -151,6 +160,9 @@ class GripperWorker:
                         result = self._backend.move(self._max_width, self._speed)
                     if result is False:
                         raise RuntimeError(f"gripper {command.value} command failed")
+                    state = self._backend.read_once()
+                    with self._lock:
+                        self._measured_width = float(state.width)
                 except Exception as exc:
                     self._remember_error(exc)
                 finally:

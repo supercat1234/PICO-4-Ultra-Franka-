@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import importlib
 import math
+import sys
 import time
+from ctypes import CDLL
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from numbers import Integral, Real
+from pathlib import Path
 from types import ModuleType
 from typing import Protocol
 
@@ -42,6 +45,9 @@ class XrSdkAdapter:
 
     def _sdk(self) -> ModuleType:
         if self._module is None:
+            runtime = Path(sys.prefix) / "lib" / "libPXREARobotSDK.so"
+            if runtime.is_file():
+                CDLL(str(runtime))
             self._module = importlib.import_module("xrobotoolkit_sdk")
         return self._module
 

@@ -207,3 +207,22 @@ def test_lerobot_backend_is_lazy_and_uses_exact_v3_calls(monkeypatch, tmp_path):
     assert dataset.save_kwargs == [{"parallel_encoding": True}]
     assert dataset.clear_kwargs == [{"delete_images": True}]
     assert dataset.finalize_calls == 1
+
+
+def test_real_lerobot_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "huggingface"))
+    pytest.importorskip("lerobot")
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    root = tmp_path / "dataset"
+    recorder = AsyncEpisodeRecorder(
+        LeRobotBackend(repo_id="local/franka-test", root=root)
+    )
+    recorder.start_episode("move safely")
+    recorder.add_frame(frame(0))
+    recorder.save_episode()
+    recorder.close()
+
+    loaded = LeRobotDataset("local/franka-test", root=root)
+    assert len(loaded) == 1
+    assert loaded[0]["action"].shape == (7,)

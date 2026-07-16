@@ -46,6 +46,7 @@ class _DryRunXrReader:
 
 class _DryRunGripper:
     accepted_target_width = 0.08
+    measured_width = 0.08
     last_error = None
 
     def submit(self, command: object) -> bool:
@@ -208,6 +209,7 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
             force=20.0,
             epsilon_inner=0.005,
             epsilon_outer=float(gripper_state.max_width),
+            initial_width=float(gripper_state.width),
         )
         gripper.start()
         recorder = AsyncEpisodeRecorder(
@@ -245,7 +247,7 @@ def _parser() -> argparse.ArgumentParser:
     modes.add_argument("--franka-state-only", action="store_true")
     modes.add_argument("--teleop", action="store_true")
     parser.add_argument("--config", type=Path, default=Path("config/default.yaml"))
-    parser.add_argument("--ticks", type=int, default=10)
+    parser.add_argument("--ticks", type=int)
     parser.add_argument("--robot-ip", default="172.16.0.2")
     parser.add_argument("--task", default="Franka XR teleoperation")
     parser.add_argument("--repo-id", default="local/franka-xr-teleop")
@@ -255,15 +257,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.ticks < 0:
+    if args.ticks is not None and args.ticks < 0:
         _parser().error("--ticks must be non-negative")
     config = load_config(args.config)
+    diagnostic_ticks = 10 if args.ticks is None else args.ticks
     if args.dry_run:
-        return _run_dry_run(config, args.ticks)
+        return _run_dry_run(config, diagnostic_ticks)
     if args.xr_only:
-        return _run_xr_only(config, args.ticks)
+        return _run_xr_only(config, diagnostic_ticks)
     if args.franka_state_only:
-        return _run_franka_state_only(args.robot_ip, args.ticks)
+        return _run_franka_state_only(args.robot_ip, diagnostic_ticks)
     return _run_teleop(args, config)
 
 
