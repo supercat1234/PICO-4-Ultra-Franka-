@@ -9,7 +9,10 @@ from franka_xr_teleop.config import XrConfig
 from franka_xr_teleop.xr_input import (
     XrReader,
     XrSdkAdapter,
+    XrSnapshot,
     XrSnapshotUnavailable,
+    XrStartupError,
+    wait_for_xr_ready,
 )
 from tests.fakes import FakeXrSdk, frame
 
@@ -24,6 +27,98 @@ EXPECTED_GETTER_ORDER = [
     "get_right_axis_click",
     "get_time_stamp_ns",
 ]
+
+
+class FakeSecondsClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class SequenceReader:
+    def __init__(self, values: list[XrSnapshot | Exception]) -> None:
+        self._values = iter(values)
+
+    def read(self) -> XrSnapshot:
+        value = next(self._values)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+class RepeatingReader:
+    def __init__(self, value: XrSnapshot) -> None:
+        self._value = value
+
+    def read(self) -> XrSnapshot:
+        return self._value
+
+
+def startup_snapshot(*, grip: float) -> XrSnapshot:
+    return XrSnapshot(
+        source_timestamp_ns=1,
+        host_received_monotonic_ns=1,
+        right_controller_pose=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+        trigger=0.0,
+        grip=grip,
+        a=False,
+        b=False,
+        right_axis_click=False,
+    )
+
+
+def test_wait_for_xr_ready_retries_until_valid_released_snapshot():
+    released = startup_snapshot(grip=0.0)
+    reader = SequenceReader([XrSnapshotUnavailable("starting"), released])
+    clock = FakeSecondsClock()
+
+    result = wait_for_xr_ready(
+        reader,
+        grip_off=0.8,
+        timeout_s=5.0,
+        poll_interval_s=0.01,
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+    )
+
+    assert result is released
+
+
+def test_wait_for_xr_ready_times_out_if_grip_remains_pressed():
+    clock = FakeSecondsClock()
+
+    with pytest.raises(XrStartupError, match="Release the right Grip"):
+        wait_for_xr_ready(
+            RepeatingReader(startup_snapshot(grip=0.95)),
+            grip_off=0.8,
+            timeout_s=0.02,
+            poll_interval_s=0.01,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
+        )
+
+
+def test_wait_for_xr_ready_times_out_without_any_valid_snapshot():
+    class UnavailableReader:
+        def read(self) -> XrSnapshot:
+            raise XrSnapshotUnavailable("starting")
+
+    clock = FakeSecondsClock()
+
+    with pytest.raises(XrStartupError, match="No valid XR snapshot"):
+        wait_for_xr_ready(
+            UnavailableReader(),
+            grip_off=0.8,
+            timeout_s=0.02,
+            poll_interval_s=0.01,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
+        )
 
 
 def test_reader_retries_entire_group_when_timestamp_changes():

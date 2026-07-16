@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,12 @@ from franka_xr_teleop.recorder import AsyncEpisodeRecorder, LeRobotBackend
 from franka_xr_teleop.safety import SafetyLimiter
 from franka_xr_teleop.state_machine import TeleopStateMachine
 from franka_xr_teleop.supervisor import SystemClock, TeleopSupervisor
-from franka_xr_teleop.xr_input import XrSnapshot
+from franka_xr_teleop.xr_input import (
+    XrReader,
+    XrSnapshot,
+    XrStartupError,
+    wait_for_xr_ready,
+)
 
 
 class _DryRunXrReader:
@@ -111,6 +117,36 @@ def require_move_acknowledgement(
     return True
 
 
+def enable_motion_after_xr_ready(
+    reader: XrReader,
+    bridge: FrankaBridgeProtocol,
+    *,
+    grip_off: float,
+    timeout_s: float = 5.0,
+    poll_interval_s: float = 0.01,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], object] = print,
+) -> bool:
+    """Start the Franka bridge only after XR is safe and ready."""
+    try:
+        wait_for_xr_ready(
+            reader,
+            grip_off=grip_off,
+            timeout_s=timeout_s,
+            poll_interval_s=poll_interval_s,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+    except XrStartupError as exc:
+        output_fn(f"XR not ready; motion not enabled: {exc}")
+        return False
+    return require_move_acknowledgement(
+        bridge, input_fn=input_fn, output_fn=output_fn
+    )
+
+
 def _run_dry_run(config: AppConfig, ticks: int) -> int:
     clock = SystemClock()
     supervisor = TeleopSupervisor(
@@ -178,28 +214,34 @@ def _run_franka_state_only(robot_ip: str, ticks: int) -> int:
 def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
     from franka_xr_teleop import _franka_bridge
     from franka_xr_teleop.franka_bridge import ControllerOptions, NativeFrankaBridge
-    from franka_xr_teleop.xr_input import XrReader, XrSdkAdapter
+    from franka_xr_teleop.xr_input import XrSdkAdapter
 
     control = config.control
-    bridge = NativeFrankaBridge(
-        args.robot_ip,
-        ControllerOptions(
-            max_translation_velocity=control.max_translation_velocity,
-            max_translation_acceleration=control.max_translation_acceleration,
-            max_translation_jerk=control.max_translation_jerk,
-            max_rotation_velocity=control.max_rotation_velocity,
-            max_rotation_acceleration=control.max_rotation_acceleration,
-            max_rotation_jerk=control.max_rotation_jerk,
-        ),
-    )
-    if not require_move_acknowledgement(bridge):
-        return 2
-
     sdk = XrSdkAdapter()
+    sdk_initialized = False
+    bridge: NativeFrankaBridge | None = None
     gripper: GripperWorker | None = None
     recorder: AsyncEpisodeRecorder | None = None
     try:
         sdk.init()
+        sdk_initialized = True
+        reader = XrReader(sdk, config=config.xr)
+        bridge = NativeFrankaBridge(
+            args.robot_ip,
+            ControllerOptions(
+                max_translation_velocity=control.max_translation_velocity,
+                max_translation_acceleration=control.max_translation_acceleration,
+                max_translation_jerk=control.max_translation_jerk,
+                max_rotation_velocity=control.max_rotation_velocity,
+                max_rotation_acceleration=control.max_rotation_acceleration,
+                max_rotation_jerk=control.max_rotation_jerk,
+            ),
+        )
+        if not enable_motion_after_xr_ready(
+            reader, bridge, grip_off=config.xr.grip_off
+        ):
+            return 2
+
         native_gripper = _franka_bridge.FrankaGripper(args.robot_ip)
         gripper_state = native_gripper.read_once()
         gripper = GripperWorker(
@@ -216,7 +258,7 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
             LeRobotBackend(repo_id=args.repo_id, root=args.dataset_root)
         )
         supervisor = TeleopSupervisor(
-            xr_reader=XrReader(sdk, config=config.xr),
+            xr_reader=reader,
             event_detector=InputEventDetector(
                 config.xr.grip_on, config.xr.grip_off
             ),
@@ -234,8 +276,10 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
             recorder.close()
         if gripper is not None:
             gripper.close()
-        sdk.close()
-        bridge.request_stop()
+        if sdk_initialized:
+            sdk.close()
+        if bridge is not None:
+            bridge.request_stop()
     return 0
 
 
@@ -270,4 +314,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     return _run_teleop(args, config)
 
 
-__all__ = ["main", "require_move_acknowledgement"]
+__all__ = [
+    "enable_motion_after_xr_ready",
+    "main",
+    "require_move_acknowledgement",
+]

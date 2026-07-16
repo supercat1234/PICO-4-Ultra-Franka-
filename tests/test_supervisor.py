@@ -6,7 +6,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from franka_xr_teleop.cli import main, require_move_acknowledgement
+from franka_xr_teleop.cli import (
+    enable_motion_after_xr_ready,
+    main,
+    require_move_acknowledgement,
+)
 from franka_xr_teleop.franka_bridge import FakeFrankaBridge, StateSnapshot
 from franka_xr_teleop.geometry import RelativePoseMapper
 from franka_xr_teleop.input_events import InputEventDetector, InputEvents
@@ -19,7 +23,7 @@ from franka_xr_teleop.models import (
 from franka_xr_teleop.safety import SafetyLimiter
 from franka_xr_teleop.state_machine import TeleopStateMachine
 from franka_xr_teleop.supervisor import TeleopSupervisor
-from franka_xr_teleop.xr_input import XrSnapshot
+from franka_xr_teleop.xr_input import XrSnapshot, XrSnapshotUnavailable
 
 
 class FakeClock:
@@ -352,6 +356,57 @@ def test_teleop_requires_literal_move_before_starting_bridge():
     assert require_move_acknowledgement(
         bridge, input_fn=lambda _: "MOVE", output_fn=output.append
     )
+    assert bridge.started
+
+
+def test_xr_readiness_failure_does_not_start_bridge():
+    class UnavailableReader:
+        def read(self) -> XrSnapshot:
+            raise XrSnapshotUnavailable("starting")
+
+    class StartupClock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+        def sleep(self, seconds: float) -> None:
+            self.now += seconds
+
+    bridge = FakeFrankaBridge(initial_pose=np.eye(4))
+    output: list[str] = []
+    clock = StartupClock()
+
+    enabled = enable_motion_after_xr_ready(
+        UnavailableReader(),
+        bridge,
+        grip_off=0.8,
+        timeout_s=0.02,
+        poll_interval_s=0.01,
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+        input_fn=lambda _: "MOVE",
+        output_fn=output.append,
+    )
+
+    assert not enabled
+    assert not bridge.started
+    assert any("XR not ready" in line for line in output)
+
+
+def test_released_xr_then_move_starts_bridge():
+    bridge = FakeFrankaBridge(initial_pose=np.eye(4))
+
+    enabled = enable_motion_after_xr_ready(
+        ReplayXrReader([snapshot(1, grip=0.0)]),
+        bridge,
+        grip_off=0.8,
+        input_fn=lambda _: "MOVE",
+        output_fn=lambda _: None,
+    )
+
+    assert enabled
     assert bridge.started
 
 

@@ -95,6 +95,10 @@ class XrSnapshotUnavailable(RuntimeError):
     """Raised when no complete, consistent XR snapshot can be read."""
 
 
+class XrStartupError(RuntimeError):
+    """Raised when XR is not safe and ready before motion enablement."""
+
+
 def _timestamp(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, Integral):
         raise ValueError("XR source timestamp must be an integer")
@@ -225,3 +229,42 @@ class XrReader:
             return True
         age_ns = self._host_time() - self.last_good.host_received_monotonic_ns
         return age_ns >= self._stale_timeout_ns
+
+
+def wait_for_xr_ready(
+    reader: XrReader,
+    *,
+    grip_off: float,
+    timeout_s: float = 5.0,
+    poll_interval_s: float = 0.01,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> XrSnapshot:
+    """Wait for one valid XR snapshot with the right Grip released."""
+    if not math.isfinite(timeout_s) or timeout_s <= 0.0:
+        raise ValueError("timeout_s must be finite and positive")
+    if not math.isfinite(poll_interval_s) or poll_interval_s <= 0.0:
+        raise ValueError("poll_interval_s must be finite and positive")
+
+    deadline = monotonic() + timeout_s
+    saw_valid_snapshot = False
+    while True:
+        try:
+            snapshot = reader.read()
+        except XrSnapshotUnavailable:
+            pass
+        else:
+            saw_valid_snapshot = True
+            if snapshot.grip <= grip_off:
+                return snapshot
+
+        now = monotonic()
+        if now >= deadline:
+            if saw_valid_snapshot:
+                raise XrStartupError(
+                    "Release the right Grip before enabling motion"
+                )
+            raise XrStartupError(
+                f"No valid XR snapshot received within {timeout_s:.1f} seconds"
+            )
+        sleep(min(poll_interval_s, deadline - now))
