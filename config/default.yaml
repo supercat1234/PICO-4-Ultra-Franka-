@@ -1,0 +1,13 @@
+control:
+  rate_hz: 30
+  max_translation_velocity: 0.05
+  max_rotation_velocity: 0.3
+
+xr:
+  snapshot_retries: 3
+  stale_timeout_ms: 100
+  grip_on: 0.90
+  grip_off: 0.80
+
+dataset:
+  lerobot_version: "0.6.0"
