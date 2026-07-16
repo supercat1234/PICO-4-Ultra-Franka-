@@ -13,6 +13,9 @@ dependencies = [
     "PyYAML>=6,<7",
 ]
 
+[project.scripts]
+franka-xr-teleop = "franka_xr_teleop.cli:main"
+
 [project.optional-dependencies]
 record = ["lerobot[dataset]==0.6.0"]
 dev = [
