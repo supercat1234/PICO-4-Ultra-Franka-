@@ -105,12 +105,12 @@ class RelativePoseMapper:
 
     def capture(self, xr_reference: np.ndarray, robot_reference: np.ndarray) -> None:
         """Capture independent copies of the current XR and robot references."""
-        self._xr_reference = _as_transform(
-            xr_reference, name="xr_reference"
-        ).copy()
-        self._robot_reference = _as_transform(
+        captured_xr = _as_transform(xr_reference, name="xr_reference").copy()
+        captured_robot = _as_transform(
             robot_reference, name="robot_reference"
         ).copy()
+        self._xr_reference = captured_xr
+        self._robot_reference = captured_robot
 
     def target(self, xr_now: np.ndarray) -> np.ndarray:
         """Return the robot target corresponding to the current XR pose."""

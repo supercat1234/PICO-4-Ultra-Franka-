@@ -90,6 +90,19 @@ def test_capture_replaces_previous_reference_state():
     np.testing.assert_allclose(mapper.target(new_xr_reference), new_robot_reference)
 
 
+def test_failed_capture_does_not_partially_replace_references():
+    mapper = RelativePoseMapper(np.eye(3), position_scale=1.0, rotation_scale=1.0)
+    mapper.capture(np.eye(4), np.eye(4))
+    new_xr_reference = pose7_to_matrix([1, 0, 0, 0, 0, 0, 1])
+    invalid_robot_reference = np.eye(4)
+    invalid_robot_reference[3, 3] = 2.0
+
+    with pytest.raises(ValueError, match="homogeneous"):
+        mapper.capture(new_xr_reference, invalid_robot_reference)
+
+    np.testing.assert_allclose(mapper.target(np.eye(4)), np.eye(4))
+
+
 @pytest.mark.parametrize(
     "pose",
     [
