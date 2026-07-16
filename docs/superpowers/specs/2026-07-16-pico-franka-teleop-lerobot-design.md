@@ -281,6 +281,7 @@ franka_xr_teleop/
 ### 11.1 环境隔离
 
 - 只使用用户为 XRoboToolkit 新建的 `/home/k324/miniconda3/envs/teleop`；不向 base、`franka` Conda 环境、系统 Python或用户 site-packages 安装依赖。
+- 采集环境使用 CPU 版 Torch，不在这台无 GPU 驱动的机器上安装 CUDA 训练栈；策略训练使用独立环境或 GPU 机器。
 - 所有 Python 安装、测试和运行命令使用 `PYTHONNOUSERSITE=1`，并为非 ROS 步骤清除继承的 `PYTHONPATH=/opt/ros/jazzy/lib/python3.12/site-packages`，避免 Python 3.13 加载 ROS Jazzy 的 Python 3.12 包。
 - 不直接运行 XRoboToolkit 示例仓库的 `setup_conda.sh --install`。该脚本会安装 R5、MuJoCo、Torch、RealSense 等首阶段不需要的依赖，并会删除/重建其 `dependencies/` 目录。
 - `xrobotoolkit_sdk` 从官方 PC-Service-Pybind 仓库按固定版本单独构建并安装到 `teleop`；LeRobot 固定为 `lerobot[dataset]==0.6.0`。
