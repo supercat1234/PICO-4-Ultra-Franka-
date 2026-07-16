@@ -99,4 +99,8 @@ bool LoopCore::active() const noexcept { return active_; }
 
 const PoseMatrix& LoopCore::target() const noexcept { return target_; }
 
+const PoseMatrix& LoopCore::desiredPose(const PoseMatrix& hold_pose) const noexcept {
+  return active_ ? target_ : hold_pose;
+}
+
 }  // namespace franka_xr_teleop

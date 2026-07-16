@@ -44,6 +44,7 @@ class LoopCore {
   bool watchdogExpired(std::uint64_t now_ns) const noexcept;
   bool active() const noexcept;
   const PoseMatrix& target() const noexcept;
+  const PoseMatrix& desiredPose(const PoseMatrix& hold_pose) const noexcept;
 
  private:
   std::uint64_t watchdog_timeout_ns_;

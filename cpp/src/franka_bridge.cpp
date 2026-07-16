@@ -128,20 +128,17 @@ void CartesianPoseJointImpedance::run() noexcept {
         watchdog_expired = true;
       }
 
-      PoseMatrix command = last_applied;
-      if (core.active()) {
-        command = franka::limitRate(
-            options_.max_translation_velocity,
-            options_.max_translation_acceleration,
-            options_.max_translation_jerk,
-            options_.max_rotation_velocity,
-            options_.max_rotation_acceleration,
-            options_.max_rotation_jerk,
-            core.target(),
-            robot_state.O_T_EE_c,
-            robot_state.O_dP_EE_c,
-            robot_state.O_ddP_EE_c);
-      }
+      const PoseMatrix command = franka::limitRate(
+          options_.max_translation_velocity,
+          options_.max_translation_acceleration,
+          options_.max_translation_jerk,
+          options_.max_rotation_velocity,
+          options_.max_rotation_acceleration,
+          options_.max_rotation_jerk,
+          core.desiredPose(last_applied),
+          robot_state.O_T_EE_c,
+          robot_state.O_dP_EE_c,
+          robot_state.O_ddP_EE_c);
 
       if (stop_requested_.load(std::memory_order_acquire)) {
         active->writeOnce(franka::MotionFinished(franka::CartesianPose(last_applied)));
