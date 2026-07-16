@@ -273,6 +273,14 @@ franka_xr_teleop/
 
 依赖包括 `libfranka-0.21.2`、Eigen、pybind11、官方 `xrobotoolkit_sdk` 和支持 v3.0 的 LeRobot。实施时将解析出的 LeRobot 精确版本写入项目依赖锁定文件，数据格式固定为 v3.0。
 
+### 11.1 环境隔离
+
+- 只使用用户为 XRoboToolkit 新建的 `/home/k324/miniconda3/envs/teleop`；不向 base、`franka` Conda 环境、系统 Python或用户 site-packages 安装依赖。
+- 所有 Python 安装、测试和运行命令使用 `PYTHONNOUSERSITE=1`，并为非 ROS 步骤清除继承的 `PYTHONPATH=/opt/ros/jazzy/lib/python3.12/site-packages`，避免 Python 3.13 加载 ROS Jazzy 的 Python 3.12 包。
+- 不直接运行 XRoboToolkit 示例仓库的 `setup_conda.sh --install`。该脚本会安装 R5、MuJoCo、Torch、RealSense 等首阶段不需要的依赖，并会删除/重建其 `dependencies/` 目录。
+- `xrobotoolkit_sdk` 从官方 PC-Service-Pybind 仓库按固定版本单独构建并安装到 `teleop`；LeRobot 固定为 `lerobot[dataset]==0.6.0`。
+- CMake、Python wheel、测试缓存和数据集测试输出都保留在 `franka_xr_teleop/` 或 `/tmp`，不写入 libfranka 和 XRoboToolkit 上游源码目录。
+
 ## 12. 验收顺序
 
 1. **离线单元测试**：验证坐标轴、相对变换、旋转缩放、限幅、状态转移、按键边沿和 LeRobot schema。
