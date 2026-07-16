@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import json
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,11 +103,21 @@ def test_xr_check_reads_100_advancing_snapshots_and_closes():
     assert '"right_axis_click": false' in lines[-1]
 
 
-def test_xr_check_rejects_nonadvancing_timestamp_and_still_closes():
-    sdk = AdvancingXrSdk([1, 1] + list(range(2, 100)))
+def test_xr_check_skips_duplicate_source_frames():
+    sdk = AdvancingXrSdk([1, 1, 2, 3])
+    lines: list[str] = []
 
-    with pytest.raises(RuntimeError, match="did not advance"):
-        run_xr_check(sdk=sdk, output=lambda line: None)
+    run_xr_check(sdk=sdk, frame_count=3, output=lines.append)
+
+    assert [json.loads(line)["source_timestamp_ns"] for line in lines] == [1, 2, 3]
+    assert sdk.close_calls == 1
+
+
+def test_xr_check_rejects_backward_timestamp_and_still_closes():
+    sdk = AdvancingXrSdk([2, 1, 1, 1])
+
+    with pytest.raises(RuntimeError, match="moved backwards"):
+        run_xr_check(sdk=sdk, frame_count=2, output=lambda line: None)
 
     assert sdk.close_calls == 1
 
