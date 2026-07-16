@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
 
@@ -30,15 +31,65 @@ def _require_string(field_name: str, value: object) -> None:
 @dataclass(frozen=True, slots=True)
 class ControlConfig:
     rate_hz: int = 30
+    xr_to_robot: tuple[tuple[float, float, float], ...] = (
+        (0.0, 0.0, -1.0),
+        (-1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+    )
+    position_scale: float = 0.5
+    rotation_scale: float = 0.5
     max_translation_velocity: float = 0.05
     max_rotation_velocity: float = 0.3
+    max_translation_acceleration: float = 0.2
+    max_rotation_acceleration: float = 1.0
+    max_translation_jerk: float = 1.0
+    max_rotation_jerk: float = 5.0
+    activation_envelope_m: float = 0.15
+    jump_translation_m: float = 0.05
+    jump_rotation_rad: float = float(np.deg2rad(20.0))
+
+    def __post_init__(self) -> None:
+        try:
+            axis_map = tuple(tuple(row) for row in self.xr_to_robot)
+        except TypeError as exc:
+            raise ConfigError("control.xr_to_robot must be a 3x3 matrix") from exc
+        object.__setattr__(self, "xr_to_robot", axis_map)
 
     def validate(self) -> None:
         _require_integer("control.rate_hz", self.rate_hz)
-        _require_number(
-            "control.max_translation_velocity", self.max_translation_velocity
+        if self.rate_hz <= 0:
+            raise ConfigError("control.rate_hz must be positive")
+        numeric_fields = (
+            ("position_scale", self.position_scale),
+            ("rotation_scale", self.rotation_scale),
+            ("max_translation_velocity", self.max_translation_velocity),
+            ("max_rotation_velocity", self.max_rotation_velocity),
+            ("max_translation_acceleration", self.max_translation_acceleration),
+            ("max_rotation_acceleration", self.max_rotation_acceleration),
+            ("max_translation_jerk", self.max_translation_jerk),
+            ("max_rotation_jerk", self.max_rotation_jerk),
+            ("activation_envelope_m", self.activation_envelope_m),
+            ("jump_translation_m", self.jump_translation_m),
+            ("jump_rotation_rad", self.jump_rotation_rad),
         )
-        _require_number("control.max_rotation_velocity", self.max_rotation_velocity)
+        for name, value in numeric_fields:
+            field_name = f"control.{name}"
+            _require_number(field_name, value)
+            if not np.isfinite(value) or value <= 0:
+                raise ConfigError(f"{field_name} must be a finite positive number")
+
+        try:
+            axis_map = np.asarray(self.xr_to_robot, dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(
+                "control.xr_to_robot must contain numeric values"
+            ) from exc
+        if axis_map.shape != (3, 3) or not np.all(np.isfinite(axis_map)):
+            raise ConfigError("control.xr_to_robot must be a finite 3x3 matrix")
+        if not np.allclose(axis_map.T @ axis_map, np.eye(3), atol=1e-7) or not np.isclose(
+            np.linalg.det(axis_map), 1.0, atol=1e-7
+        ):
+            raise ConfigError("control.xr_to_robot must be a proper rotation matrix")
 
 
 @dataclass(frozen=True, slots=True)
