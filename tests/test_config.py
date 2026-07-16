@@ -15,6 +15,15 @@ def test_default_config_has_approved_limits():
     assert cfg.dataset.lerobot_version == "0.6.0"
 
 
+def test_first_motion_config_has_conservative_limits():
+    cfg = load_config(Path("config/first-motion.yaml"))
+    assert cfg.control.position_scale == pytest.approx(0.2)
+    assert cfg.control.rotation_scale == pytest.approx(0.05)
+    assert cfg.control.max_translation_velocity == pytest.approx(0.02)
+    assert cfg.control.max_rotation_velocity == pytest.approx(0.05)
+    assert cfg.control.activation_envelope_m == pytest.approx(0.05)
+
+
 def test_invalid_hysteresis_is_rejected(tmp_path: Path):
     path = tmp_path / "bad.yaml"
     path.write_text("xr:\n  grip_on: 0.7\n  grip_off: 0.8\n", encoding="utf-8")

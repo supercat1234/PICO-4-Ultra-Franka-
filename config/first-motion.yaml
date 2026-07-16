@@ -1,0 +1,26 @@
+control:
+  rate_hz: 30
+  xr_to_robot:
+    - [0, 0, -1]
+    - [-1, 0, 0]
+    - [0, 1, 0]
+  position_scale: 0.2
+  rotation_scale: 0.05
+  max_translation_velocity: 0.02
+  max_rotation_velocity: 0.05
+  max_translation_acceleration: 0.2
+  max_rotation_acceleration: 1.0
+  max_translation_jerk: 1.0
+  max_rotation_jerk: 5.0
+  activation_envelope_m: 0.05
+  jump_translation_m: 0.05
+  jump_rotation_rad: 0.3490658503988659
+
+xr:
+  snapshot_retries: 3
+  stale_timeout_ms: 100
+  grip_on: 0.90
+  grip_off: 0.80
+
+dataset:
+  lerobot_version: "0.6.0"
