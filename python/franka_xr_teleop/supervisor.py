@@ -153,6 +153,8 @@ class TeleopSupervisor:
         while max_ticks is None or tick < max_ticks:
             next_tick_ns += self.period_ns
             self._tick()
+            if self.state_machine.mode is ControlMode.FAULT:
+                break
             self.clock.sleep_until(next_tick_ns)
             tick += 1
 

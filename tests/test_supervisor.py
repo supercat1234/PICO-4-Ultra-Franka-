@@ -256,6 +256,24 @@ def test_bridge_failures_have_required_level_and_structured_reason(
     assert bridge.hold_calls >= 1
 
 
+def test_supervisor_exits_after_first_worker_fault():
+    class WorkerErrorBridge(FakeFrankaBridge):
+        def get_state(self) -> StateSnapshot:
+            return replace(super().get_state(), worker_error="motion aborted")
+
+    clock = FakeClock()
+    bridge = WorkerErrorBridge(initial_pose=np.eye(4))
+    supervisor = make_supervisor(
+        clock, ReplayXrReader([snapshot(1)]), bridge, FakeRecorder()
+    )
+
+    supervisor.run(max_ticks=5)
+
+    assert len(supervisor.reasons) == 1
+    assert bridge.stop_calls == 1
+    assert clock.deadlines == []
+
+
 def test_gripper_sticky_error_holds_without_becoming_fault():
     gripper = FakeGripper()
     gripper.last_error = RuntimeError("hand unavailable")
