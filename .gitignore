@@ -1,5 +1,6 @@
 .worktrees/
 .superpowers/
+.deps/
 __pycache__/
 *.py[cod]
 .pytest_cache/
