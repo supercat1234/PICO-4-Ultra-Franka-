@@ -167,6 +167,10 @@ Grip 是手柄侧面由中指按压的握把键；Trigger 是食指位置的前�
 | 旋转比例 | 0.5 |
 | 最大末端平移速度 | 0.05 m/s |
 | 最大末端旋转速度 | 0.3 rad/s |
+| 最大末端平移加速度 | 0.2 m/s² |
+| 最大末端旋转加速度 | 1.0 rad/s² |
+| 最大末端平移加加速度 | 1.0 m/s³ |
+| 最大末端旋转加加速度 | 5.0 rad/s³ |
 | 每次 Grip 激活的 XYZ 位移范围 | 各轴 ±0.15 m |
 | XR 单帧平移跳变阈值 | 0.05 m |
 | XR 单帧旋转跳变阈值 | 20° |
@@ -221,19 +225,20 @@ action = [
 
 | 字段 | 形状/含义 |
 |---|---|
-| `observation.joint_position` | 7 个关节位置 |
-| `observation.joint_velocity` | 7 个关节速度 |
-| `observation.ee_pose_quaternion` | xyz + xyzw |
-| `observation.gripper_width` | 1 |
-| `observation.robot_timestamp_ns` | 主机单调时钟中的状态接收时间 |
+| `diagnostic.robot.joint_position` | 7 个关节位置 |
+| `diagnostic.robot.joint_velocity` | 7 个关节速度 |
+| `diagnostic.robot.ee_pose_quaternion` | xyz + xyzw |
+| `diagnostic.robot.gripper_width` | 1 |
+| `diagnostic.robot.timestamp_ns` | 主机单调时钟中的状态接收时间 |
 | `teleop.right_controller_pose` | PICO xyz + xyzw |
 | `teleop.trigger` | Trigger 模拟量 |
 | `teleop.grip` | Grip 状态 |
 | `teleop.xr_timestamp_ns` | XR 来源时间戳 |
 | `control.applied_target` | 7 维；前六维是 1 kHz 插值器当前采用的末端目标，末维是夹爪线程最新接受的目标宽度 |
 | `control.mode` | 0=`HOLD`、1=`ACTIVE`、2=`FAULT` |
+| `control.capture_monotonic_ns` | 30 Hz 记录 tick 的真实主机单调时钟时间 |
 
-每帧执行顺序固定为：读取机器人状态快照，读取最新 XR 快照，计算并裁剪 action，发送 action，再把 observation/action 写入同一帧。所有来源时间戳与 episode 相对 `timestamp` 一并保存，用于检测同步偏差和陈旧数据。
+每帧执行顺序固定为：读取机器人状态快照，读取最新 XR 快照，计算并裁剪 action，发送 action，再把 observation/action 写入同一帧。所有来源时间戳与 episode 相对 `timestamp` 一并保存，用于检测同步偏差和陈旧数据。LeRobot 自动生成的 `timestamp` 是 `frame_index / fps`；真实 tick 抖动由 `control.capture_monotonic_ns` 保存。只有 canonical `observation.state` 使用 `observation.*` 前缀，额外诊断数据使用 `diagnostic.*`，避免策略默认把全部诊断向量选为训练输入。
 
 B 开始一个 episode，第二次 B 保存。右摇杆点击、控制故障、写线程异常或记录队列溢出会清除未完成的 LeRobot episode；故障摘要另写轻量日志，不把故障帧混入训练数据。正常关闭记录器时必须调用 `finalize()`。
 
