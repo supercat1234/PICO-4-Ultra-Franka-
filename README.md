@@ -47,9 +47,11 @@ scripts/run_in_teleop_env.sh -m franka_xr_teleop --dry-run --ticks 300 \
 
 默认参数在 `config/default.yaml`：平移/旋转比例 0.5，最大速度 0.05 m/s 和 0.3 rad/s，每次 Grip 激活限制各轴 ±0.15 m，XR 与目标心跳超时为 100 ms。程序不自动执行 Franka error recovery；故障后必须先由操作者检查环境，再重启。
 
+首次实机运动使用 `config/first-motion.yaml`：平移/旋转比例 0.2 和 0.05，最大速度 0.02 m/s 和 0.05 rad/s，每次 Grip 激活限制各轴 ±0.05 m。
+
 ## 从只读到低速遥操作
 
-1. 在 PC 上启动 XRoboToolkit PC Service，确认 PICO 已连接。
+1. 在 PC 上启动 XRoboToolkit PC Service，确认 PICO 已连接且 Motion Tracker 设为 `Object`。日志中的 `server connect` 只表示本机 SDK 已连到 PC Service；还必须能读取有效设备时间戳和手柄位姿。
 2. 连续读取 100 帧 PICO 数据：
 
    ```bash
@@ -63,15 +65,15 @@ scripts/run_in_teleop_env.sh -m franka_xr_teleop --dry-run --ticks 300 \
      --robot-ip 172.16.0.2
    ```
 
-4. 清空工作空间、确认物理停止装置可及，再启动遥操作。程序会要求输入字面量 `MOVE`：
+4. 清空工作空间、确认物理停止装置可及，再启动遥操作。程序先等待有效 XR 帧并确认右 Grip 已松开，随后才要求输入字面量 `MOVE`；5 秒内 XR 未就绪时不会启动 Franka 控制：
 
    ```bash
    scripts/run_in_teleop_env.sh -m franka_xr_teleop --teleop \
      --robot-ip 172.16.0.2 \
      --repo-id local/franka-xr-teleop \
      --dataset-root datasets/franka-xr \
-     --task "pick and place" \
-     --config config/default.yaml
+     --task "first motion test" \
+     --config config/first-motion.yaml
    ```
 
    不传 `--ticks` 时持续运行，`Ctrl-C` 会执行清理。仅调试时用 `--ticks N` 限制 tick 数。
