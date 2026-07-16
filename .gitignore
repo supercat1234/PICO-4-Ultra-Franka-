@@ -7,3 +7,4 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+python/franka_xr_teleop/_franka_bridge*.so
