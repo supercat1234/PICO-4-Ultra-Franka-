@@ -9,10 +9,7 @@ from franka_xr_teleop.geometry import (
     pose7_to_matrix,
 )
 from franka_xr_teleop.input_events import InputEventDetector, InputEvents
-from franka_xr_teleop.models import (
-    ControlMode,
-    RecordCommand,
-)
+from franka_xr_teleop.models import ControlMode
 from franka_xr_teleop.safety import SafetyLimiter
 from franka_xr_teleop.state_machine import TeleopStateMachine
 from franka_xr_teleop.xr_input import XrSnapshot
@@ -25,7 +22,6 @@ def snapshot(
     trigger: float = 0.5,
     grip: float = 0.0,
     a: bool = False,
-    b: bool = False,
     axis: bool = False,
     rotvec: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> XrSnapshot:
@@ -37,7 +33,6 @@ def snapshot(
         trigger=trigger,
         grip=grip,
         a=a,
-        b=b,
         right_axis_click=axis,
     )
 
@@ -234,11 +229,10 @@ def test_stale_transition_has_priority_over_same_step_abort():
 
     assert decision.mode is ControlMode.HOLD
     assert decision.bridge_hold
-    assert decision.record_command is RecordCommand.NONE
     assert decision.reason == "xr timeout"
 
 
-class RecordingLimiter:
+class CapturingLimiter:
     def __init__(self) -> None:
         self.calls: list[dict[str, np.ndarray]] = []
 
@@ -261,39 +255,9 @@ class RecordingLimiter:
         return requested.copy()
 
 
-def test_b_only_toggles_recording_and_keeps_active_pose_updates_continuous():
-    recording_limiter = RecordingLimiter()
-    machine = machine_with(recording_limiter)
-    detector = InputEventDetector()
-    initial = snapshot(ts=1, grip=0.0)
-    machine.step(initial, detector.update(initial), np.eye(4), now_ns=0)
-    captured = snapshot(ts=2, grip=0.95)
-    machine.step(captured, detector.update(captured), np.eye(4), now_ns=10_000_000)
-
-    moved_and_toggled = snapshot(ts=3, x=0.02, grip=0.95, b=True)
-    decision = machine.step(
-        moved_and_toggled,
-        detector.update(moved_and_toggled),
-        np.eye(4),
-        now_ns=20_000_000,
-    )
-
-    assert decision.mode is ControlMode.ACTIVE
-    assert decision.record_command is RecordCommand.START
-    assert len(recording_limiter.calls) == 2
-    np.testing.assert_allclose(
-        recording_limiter.calls[1]["raw_previous_xr"],
-        pose7_to_matrix(captured.right_controller_pose),
-    )
-    np.testing.assert_allclose(
-        recording_limiter.calls[1]["raw_current_xr"],
-        pose7_to_matrix(moved_and_toggled.right_controller_pose),
-    )
-
-
 def test_limiter_receives_capture_twice_then_consecutive_raw_xr_transforms():
-    recording_limiter = RecordingLimiter()
-    machine = machine_with(recording_limiter)
+    capturing_limiter = CapturingLimiter()
+    machine = machine_with(capturing_limiter)
     detector = InputEventDetector()
     initial = snapshot(ts=1, grip=0.0)
     machine.step(initial, detector.update(initial), np.eye(4), now_ns=0)
@@ -303,20 +267,20 @@ def test_limiter_receives_capture_twice_then_consecutive_raw_xr_transforms():
     moved = snapshot(ts=3, x=0.12, grip=0.95)
     machine.step(moved, detector.update(moved), np.eye(4), now_ns=20_000_000)
 
-    assert len(recording_limiter.calls) == 2
+    assert len(capturing_limiter.calls) == 2
     captured_transform = pose7_to_matrix(captured.right_controller_pose)
     moved_transform = pose7_to_matrix(moved.right_controller_pose)
     np.testing.assert_allclose(
-        recording_limiter.calls[0]["raw_previous_xr"], captured_transform
+        capturing_limiter.calls[0]["raw_previous_xr"], captured_transform
     )
     np.testing.assert_allclose(
-        recording_limiter.calls[0]["raw_current_xr"], captured_transform
+        capturing_limiter.calls[0]["raw_current_xr"], captured_transform
     )
     np.testing.assert_allclose(
-        recording_limiter.calls[1]["raw_previous_xr"], captured_transform
+        capturing_limiter.calls[1]["raw_previous_xr"], captured_transform
     )
     np.testing.assert_allclose(
-        recording_limiter.calls[1]["raw_current_xr"], moved_transform
+        capturing_limiter.calls[1]["raw_current_xr"], moved_transform
     )
 
 
@@ -448,37 +412,14 @@ def test_translation_envelope_slides_with_measured_pose_until_request_is_reached
     )
 
 
-def test_b_toggles_recording_without_changing_arm_mode():
-    machine = machine_with()
-    detector = InputEventDetector()
-    first = snapshot(ts=1)
-    machine.step(first, detector.update(first), np.eye(4), now_ns=0)
-
-    start = snapshot(ts=2, b=True)
-    decision = machine.step(start, detector.update(start), np.eye(4), now_ns=10)
-    assert decision.mode is ControlMode.HOLD
-    assert decision.bridge_hold
-    assert decision.record_command is RecordCommand.START
-
-    released = snapshot(ts=3, b=False)
-    machine.step(released, detector.update(released), np.eye(4), now_ns=20)
-    save = snapshot(ts=4, b=True)
-    decision = machine.step(save, detector.update(save), np.eye(4), now_ns=30)
-    assert decision.mode is ControlMode.HOLD
-    assert decision.bridge_hold
-    assert decision.record_command is RecordCommand.SAVE
-
-
-def test_axis_abort_has_priority_and_discards_recording():
+def test_axis_click_has_priority_and_enters_operator_hold():
     machine = machine_with()
     decision = machine.step(
-        snapshot(ts=1, grip=0.95, a=True, b=True, axis=True),
+        snapshot(ts=1, grip=0.95, a=True, axis=True),
         InputEvents(
             abort=True,
             grip_falling=True,
             grip_rising=True,
-            recapture=True,
-            toggle_recording=True,
         ),
         np.eye(4),
         now_ns=10,
@@ -486,8 +427,7 @@ def test_axis_abort_has_priority_and_discards_recording():
 
     assert decision.mode is ControlMode.HOLD
     assert decision.bridge_hold
-    assert decision.record_command is RecordCommand.ABORT
-    assert decision.reason == "operator abort"
+    assert decision.reason == "operator hold"
 
 
 def test_trigger_is_mapped_to_binary_gripper_target():

@@ -71,7 +71,6 @@ def run_check(
                         "grip": snapshot.grip,
                         "trigger": snapshot.trigger,
                         "A": snapshot.a,
-                        "B": snapshot.b,
                         "right_axis_click": snapshot.right_axis_click,
                     },
                     sort_keys=True,

@@ -12,6 +12,8 @@ control:
   max_rotation_acceleration: 1.0
   max_translation_jerk: 1.0
   max_rotation_jerk: 5.0
+  # 二阶轨迹跟随器自然频率，单位 1/s；越大越快逼近目标，但更容易触及加速度和 jerk 限制。
+  trajectory_natural_frequency: 2.0
   activation_envelope_m: 0.1
   jump_translation_m: 0.05
   jump_rotation_rad: 0.3490658503988659
@@ -40,6 +42,3 @@ gripper:
   epsilon_inner_m: 0.005
   # grasp 成功判定的向外宽度容差，单位 m：实测宽度可比命令宽度大这么多。
   epsilon_outer_m: 0.005
-
-dataset:
-  lerobot_version: "0.6.0"

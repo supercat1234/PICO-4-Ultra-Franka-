@@ -7,7 +7,6 @@ import json
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
@@ -20,7 +19,6 @@ from franka_xr_teleop.geometry import (
 )
 from franka_xr_teleop.gripper import GripperWorker
 from franka_xr_teleop.input_events import InputEventDetector
-from franka_xr_teleop.recorder import AsyncEpisodeRecorder, LeRobotBackend
 from franka_xr_teleop.safety import SafetyLimiter
 from franka_xr_teleop.state_machine import TeleopStateMachine
 from franka_xr_teleop.supervisor import SystemClock, TeleopSupervisor
@@ -47,7 +45,6 @@ class _DryRunXrReader:
             trigger=0.5,
             grip=0.0,
             a=False,
-            b=False,
             right_axis_click=False,
         )
 
@@ -62,23 +59,6 @@ class _DryRunGripper:
 
     def submit(self, command: object) -> bool:
         return False
-
-
-class _DryRunRecorder:
-    is_recording = False
-    poisoned = False
-
-    def start_episode(self, task: str) -> None:
-        self.is_recording = True
-
-    def save_episode(self) -> None:
-        self.is_recording = False
-
-    def abort_episode(self) -> None:
-        self.is_recording = False
-
-    def add_frame(self, frame: dict[str, Any]) -> None:
-        return None
 
 
 def _machine(config: AppConfig) -> TeleopStateMachine:
@@ -188,9 +168,7 @@ def _run_dry_run(config: AppConfig, ticks: int) -> int:
         state_machine=_machine(config),
         bridge=FakeFrankaBridge(initial_pose=np.eye(4)),
         gripper=_DryRunGripper(),
-        recorder=_DryRunRecorder(),
         clock=clock,
-        task="dry run",
         rate_hz=config.control.rate_hz,
     )
     supervisor.run(max_ticks=ticks)
@@ -214,7 +192,6 @@ def _run_xr_only(config: AppConfig, ticks: int) -> int:
                         "trigger": value.trigger,
                         "grip": value.grip,
                         "a": value.a,
-                        "b": value.b,
                         "axis_click": value.right_axis_click,
                     }
                 )
@@ -252,7 +229,6 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
     sdk_initialized = False
     bridge: NativeFrankaBridge | None = None
     gripper: GripperWorker | None = None
-    recorder: AsyncEpisodeRecorder | None = None
     try:
         sdk.init()
         sdk_initialized = True
@@ -266,6 +242,7 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
                 max_rotation_velocity=control.max_rotation_velocity,
                 max_rotation_acceleration=control.max_rotation_acceleration,
                 max_rotation_jerk=control.max_rotation_jerk,
+                trajectory_natural_frequency=control.trajectory_natural_frequency,
                 cartesian_filter_cutoff_hz=control.cartesian_filter_cutoff_hz,
             ),
         )
@@ -290,9 +267,6 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
             ),
         )
         gripper.start()
-        recorder = AsyncEpisodeRecorder(
-            LeRobotBackend(repo_id=args.repo_id, root=args.dataset_root)
-        )
         supervisor = TeleopSupervisor(
             xr_reader=reader,
             event_detector=InputEventDetector(
@@ -301,17 +275,13 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
             state_machine=_machine(config),
             bridge=bridge,
             gripper=gripper,
-            recorder=recorder,
             clock=SystemClock(),
-            task=args.task,
             rate_hz=config.control.rate_hz,
             diagnostic_output=print_status_line if args.control_diagnostics else None,
             diagnostic_period_ticks=config.control.rate_hz,
         )
         supervisor.run(max_ticks=args.ticks)
     finally:
-        if recorder is not None:
-            recorder.close()
         if gripper is not None:
             gripper.close()
         if sdk_initialized:
@@ -331,9 +301,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=Path("config/default.yaml"))
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--robot-ip", default="172.16.0.2")
-    parser.add_argument("--task", default="Franka XR teleoperation")
-    parser.add_argument("--repo-id", default="local/franka-xr-teleop")
-    parser.add_argument("--dataset-root", type=Path, default=Path("datasets"))
     parser.add_argument("--control-diagnostics", action="store_true")
     return parser
 

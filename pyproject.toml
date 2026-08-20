@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "franka-xr-teleop"
 version = "0.1.0"
-description = "Safe PICO XR teleoperation and LeRobot recording for Franka"
+description = "Safe PICO XR teleoperation for Franka"
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2,<3",
@@ -17,7 +17,6 @@ dependencies = [
 franka-xr-teleop = "franka_xr_teleop.cli:main"
 
 [project.optional-dependencies]
-record = ["lerobot[dataset]==0.6.0"]
 dev = [
     "pytest>=8,<9",
     "ruff>=0.12,<1",

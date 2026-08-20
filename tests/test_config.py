@@ -15,12 +15,12 @@ def test_default_config_has_valid_operator_tuned_limits():
         0.017453292519943295
     )
     assert 0.0 < cfg.control.xr_filter_alpha <= 1.0
+    assert cfg.control.trajectory_natural_frequency == pytest.approx(2.0)
     assert cfg.control.cartesian_filter_cutoff_hz == pytest.approx(10.0)
     assert cfg.xr.grip_on == pytest.approx(0.90)
     assert cfg.xr.grip_off == pytest.approx(0.80)
     assert cfg.gripper.force_n == pytest.approx(10.0)
     assert cfg.gripper.speed_m_s == pytest.approx(0.05)
-    assert cfg.dataset.lerobot_version == "0.6.0"
 
 
 def test_first_motion_config_has_valid_operator_tuned_limits():
@@ -31,6 +31,7 @@ def test_first_motion_config_has_valid_operator_tuned_limits():
     assert cfg.control.max_rotation_velocity > 0.0
     assert cfg.control.activation_envelope_m > 0.0
     assert 0.0 < cfg.control.xr_filter_alpha <= 1.0
+    assert cfg.control.trajectory_natural_frequency == pytest.approx(2.0)
     assert cfg.control.cartesian_filter_cutoff_hz == pytest.approx(10.0)
 
 
@@ -48,6 +49,10 @@ def test_invalid_hysteresis_is_rejected(tmp_path: Path):
         ("xr:\n  grip_on: null\n", "xr.grip_on"),
         ("control:\n  max_translation_velocity: true\n", "control.max_translation_velocity"),
         ("control:\n  xr_filter_alpha: true\n", "control.xr_filter_alpha"),
+        (
+            "control:\n  trajectory_natural_frequency: true\n",
+            "control.trajectory_natural_frequency",
+        ),
         (
             "control:\n  cartesian_filter_cutoff_hz: true\n",
             "control.cartesian_filter_cutoff_hz",
@@ -139,4 +144,20 @@ def test_cartesian_filter_cutoff_must_be_within_libfranka_range(
     )
 
     with pytest.raises(ConfigError, match="control.cartesian_filter_cutoff_hz"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("frequency", [0.0, -1.0, float("nan")])
+def test_trajectory_natural_frequency_must_be_finite_and_positive(
+    tmp_path: Path, frequency: float
+):
+    path = tmp_path / "bad-natural-frequency.yaml"
+    path.write_text(
+        f"control:\n  trajectory_natural_frequency: {frequency}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        ConfigError, match="control.trajectory_natural_frequency"
+    ):
         load_config(path)

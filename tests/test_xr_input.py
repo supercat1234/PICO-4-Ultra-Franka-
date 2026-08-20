@@ -23,7 +23,6 @@ EXPECTED_GETTER_ORDER = [
     "get_right_trigger",
     "get_right_grip",
     "get_A_button",
-    "get_B_button",
     "get_right_axis_click",
     "get_time_stamp_ns",
 ]
@@ -67,7 +66,6 @@ def startup_snapshot(*, grip: float) -> XrSnapshot:
         trigger=0.0,
         grip=grip,
         a=False,
-        b=False,
         right_axis_click=False,
     )
 
@@ -152,7 +150,6 @@ def test_reader_publishes_validated_immutable_tuple_snapshot():
                 trigger=0.25,
                 grip=0.75,
                 a=True,
-                b=False,
                 right_axis_click=True,
             )
         ]
@@ -174,7 +171,7 @@ def test_reader_publishes_validated_immutable_tuple_snapshot():
     )
     assert isinstance(snapshot.right_controller_pose, tuple)
     assert (snapshot.trigger, snapshot.grip) == (0.25, 0.75)
-    assert (snapshot.a, snapshot.b, snapshot.right_axis_click) == (True, False, True)
+    assert (snapshot.a, snapshot.right_axis_click) == (True, True)
     with pytest.raises(FrozenInstanceError):
         snapshot.grip = 0.0  # type: ignore[misc]
 
@@ -199,7 +196,6 @@ def test_reader_accepts_numpy_pose_returned_by_real_sdk():
         frame(trigger=1.01),
         frame(grip=float("inf")),
         frame(a=1),
-        frame(b=None),
         frame(right_axis_click="pressed"),
     ],
 )

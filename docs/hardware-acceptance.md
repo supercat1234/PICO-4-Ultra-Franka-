@@ -13,7 +13,6 @@
 | XR 断流 HOLD | ACTIVE 时断开 PICO/PC Service，100 ms 后不再接受新目标 | 待验收 |
 | 物理停止 | 低速运动时操作 Franka user stop/急停，确认硬件独立停止 | 待验收 |
 | 5 分钟遥操作 | 无连接、watchdog、非有限数或控制循环错误 | 待验收 |
-| LeRobot 保存/丢弃 | B 保存的 episode 可重新加载；右摇杆丢弃的 episode 不进入数据集 | 待验收 |
 
 每次测试前：清空工作空间，把物理停止装置放在伸手可及处，显式使用 `--config config/first-motion.yaml`。程序必须先报告 XR 有效且 Grip 已松开，之后才出现 `y` 提示。任何 libfranka 故障后不自动恢复；先检查机器人、工装和环境，再重启程序。
 
@@ -46,9 +45,6 @@ scripts/run_in_teleop_env.sh \
   --teleop \
   --ticks 900 \
   --robot-ip 172.16.0.2 \
-  --repo-id local/franka-xr-teleop \
-  --dataset-root datasets/franka-xr \
-  --task "cartesian stability acceptance" \
   --config config/first-motion.yaml \
   --control-diagnostics
 ```

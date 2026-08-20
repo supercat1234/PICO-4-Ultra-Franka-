@@ -18,7 +18,6 @@
 namespace franka_xr_teleop {
 namespace {
 
-constexpr double kTrajectoryNaturalFrequency = 2.0;
 constexpr double kHoldTranslationVelocityThreshold = 0.001;
 constexpr double kHoldRotationVelocityThreshold = 0.01;
 constexpr double kGeneratorTranslationStopVelocity = 0.0001;
@@ -87,10 +86,11 @@ VectorStep advanceVector(const Eigen::Vector3d& error,
                          double max_velocity,
                          double max_acceleration,
                          double max_jerk,
+                         double natural_frequency,
                          double dt_sec) {
   const Eigen::Vector3d desired_acceleration =
-      kTrajectoryNaturalFrequency * kTrajectoryNaturalFrequency * error -
-      2.0 * kTrajectoryNaturalFrequency * previous_velocity;
+      natural_frequency * natural_frequency * error -
+      2.0 * natural_frequency * previous_velocity;
   const Eigen::Vector3d acceleration_delta =
       clampNorm(desired_acceleration - previous_acceleration,
                 max_jerk * dt_sec);
@@ -158,6 +158,7 @@ CartesianGeneratorState advanceCartesianPose(
       options.max_translation_velocity,
       options.max_translation_acceleration,
       options.max_translation_jerk,
+      options.trajectory_natural_frequency,
       dt_sec);
   next_pose.translation() += translation.velocity * dt_sec;
 
@@ -170,6 +171,7 @@ CartesianGeneratorState advanceCartesianPose(
       options.max_rotation_velocity,
       options.max_rotation_acceleration,
       options.max_rotation_jerk,
+      options.trajectory_natural_frequency,
       dt_sec);
   const double rotation_step = rotation.velocity.norm() * dt_sec;
   if (rotation_step > 0.0) {
@@ -224,11 +226,12 @@ void CartesianPoseGenerator::beginStop() {
   const Eigen::Map<const Eigen::Vector3d> linear_velocity(state_.twist.data());
   const Eigen::Map<const Eigen::Vector3d> angular_velocity(
       state_.twist.data() + 3);
-  stop.translation() += linear_velocity / kTrajectoryNaturalFrequency;
+  stop.translation() +=
+      linear_velocity / options_.trajectory_natural_frequency;
   const double angular_speed = angular_velocity.norm();
   if (angular_speed > 0.0) {
     stop.linear() =
-        Eigen::AngleAxisd(angular_speed / kTrajectoryNaturalFrequency,
+        Eigen::AngleAxisd(angular_speed / options_.trajectory_natural_frequency,
                           angular_velocity.normalized())
             .toRotationMatrix() *
         stop.rotation();
@@ -293,12 +296,13 @@ CartesianPoseJointImpedance::CartesianPoseJointImpedance(std::string hostname,
   if (options_.watchdog_ms == 0) {
     throw std::invalid_argument("watchdog_ms must be positive");
   }
-  const std::array<double, 7> limits{options_.max_translation_velocity,
+  const std::array<double, 8> limits{options_.max_translation_velocity,
                                      options_.max_translation_acceleration,
                                      options_.max_translation_jerk,
                                      options_.max_rotation_velocity,
                                      options_.max_rotation_acceleration,
                                      options_.max_rotation_jerk,
+                                     options_.trajectory_natural_frequency,
                                      options_.cartesian_filter_cutoff_hz};
   for (const double limit : limits) {
     if (!std::isfinite(limit) || limit <= 0.0) {

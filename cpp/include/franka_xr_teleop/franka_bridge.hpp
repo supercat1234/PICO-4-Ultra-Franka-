@@ -21,6 +21,7 @@ struct ControllerOptions {
   double max_rotation_velocity{0.3};
   double max_rotation_acceleration{1.0};
   double max_rotation_jerk{5.0};
+  double trajectory_natural_frequency{2.0};
   double cartesian_filter_cutoff_hz{10.0};
 };
 

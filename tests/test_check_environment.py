@@ -84,9 +84,6 @@ class AdvancingXrSdk:
     def get_A_button(self):
         return False
 
-    def get_B_button(self):
-        return True
-
     def get_right_axis_click(self):
         return False
 

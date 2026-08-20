@@ -11,7 +11,6 @@ class XrFrame:
     trigger: float = 0.0
     grip: float = 0.0
     a: bool = False
-    b: bool = False
     right_axis_click: bool = False
 
 
@@ -90,11 +89,6 @@ class FakeXrSdk:
     def get_A_button(self) -> bool:
         value = self._current.a
         self._record_getter("get_A_button")
-        return value
-
-    def get_B_button(self) -> bool:
-        value = self._current.b
-        self._record_getter("get_B_button")
         return value
 
     def get_right_axis_click(self) -> bool:

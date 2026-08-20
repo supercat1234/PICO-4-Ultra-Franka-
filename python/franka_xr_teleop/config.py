@@ -23,11 +23,6 @@ def _require_number(field_name: str, value: object) -> None:
         raise ConfigError(f"{field_name} must be a number")
 
 
-def _require_string(field_name: str, value: object) -> None:
-    if type(value) is not str:
-        raise ConfigError(f"{field_name} must be a string")
-
-
 @dataclass(frozen=True, slots=True)
 class ControlConfig:
     rate_hz: int = 30
@@ -44,6 +39,7 @@ class ControlConfig:
     max_rotation_acceleration: float = 1.0
     max_translation_jerk: float = 1.0
     max_rotation_jerk: float = 5.0
+    trajectory_natural_frequency: float = 2.0
     activation_envelope_m: float = 0.15
     jump_translation_m: float = 0.05
     jump_rotation_rad: float = float(np.deg2rad(20.0))
@@ -72,6 +68,7 @@ class ControlConfig:
             ("max_rotation_acceleration", self.max_rotation_acceleration),
             ("max_translation_jerk", self.max_translation_jerk),
             ("max_rotation_jerk", self.max_rotation_jerk),
+            ("trajectory_natural_frequency", self.trajectory_natural_frequency),
             ("activation_envelope_m", self.activation_envelope_m),
             ("jump_translation_m", self.jump_translation_m),
             ("jump_rotation_rad", self.jump_rotation_rad),
@@ -145,25 +142,15 @@ class GripperConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class DatasetConfig:
-    lerobot_version: str = "0.6.0"
-
-    def validate(self) -> None:
-        _require_string("dataset.lerobot_version", self.lerobot_version)
-
-
-@dataclass(frozen=True, slots=True)
 class AppConfig:
     control: ControlConfig = field(default_factory=ControlConfig)
     xr: XrConfig = field(default_factory=XrConfig)
     gripper: GripperConfig = field(default_factory=GripperConfig)
-    dataset: DatasetConfig = field(default_factory=DatasetConfig)
 
     def validate(self) -> None:
         self.control.validate()
         self.xr.validate()
         self.gripper.validate()
-        self.dataset.validate()
 
 
 def _merge_defaults(
@@ -202,7 +189,6 @@ def load_config(path: Path) -> AppConfig:
             control=ControlConfig(**values["control"]),
             xr=XrConfig(**values["xr"]),
             gripper=GripperConfig(**values["gripper"]),
-            dataset=DatasetConfig(**values["dataset"]),
         )
     except (KeyError, TypeError) as exc:
         raise ConfigError(f"invalid configuration structure: {exc}") from exc

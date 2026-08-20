@@ -81,6 +81,7 @@ PYBIND11_MODULE(_franka_bridge, module) {
                        double max_rotation_velocity,
                        double max_rotation_acceleration,
                        double max_rotation_jerk,
+                       double trajectory_natural_frequency,
                        double cartesian_filter_cutoff_hz) {
              return ControllerOptions{watchdog_ms,
                                       realtime,
@@ -90,6 +91,7 @@ PYBIND11_MODULE(_franka_bridge, module) {
                                       max_rotation_velocity,
                                       max_rotation_acceleration,
                                       max_rotation_jerk,
+                                      trajectory_natural_frequency,
                                       cartesian_filter_cutoff_hz};
            }),
            py::arg("watchdog_ms") = 100,
@@ -100,6 +102,7 @@ PYBIND11_MODULE(_franka_bridge, module) {
            py::arg("max_rotation_velocity") = 0.3,
            py::arg("max_rotation_acceleration") = 1.0,
            py::arg("max_rotation_jerk") = 5.0,
+           py::arg("trajectory_natural_frequency") = 2.0,
            py::arg("cartesian_filter_cutoff_hz") = 10.0)
       .def_readwrite("watchdog_ms", &ControllerOptions::watchdog_ms)
       .def_readwrite("realtime", &ControllerOptions::realtime)
@@ -112,6 +115,8 @@ PYBIND11_MODULE(_franka_bridge, module) {
       .def_readwrite("max_rotation_acceleration",
                      &ControllerOptions::max_rotation_acceleration)
       .def_readwrite("max_rotation_jerk", &ControllerOptions::max_rotation_jerk)
+      .def_readwrite("trajectory_natural_frequency",
+                     &ControllerOptions::trajectory_natural_frequency)
       .def_readwrite("cartesian_filter_cutoff_hz",
                      &ControllerOptions::cartesian_filter_cutoff_hz);
 

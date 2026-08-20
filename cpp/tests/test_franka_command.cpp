@@ -96,6 +96,24 @@ int main() {
   assert(previous_translation > 0.01);
   assert(previous_translation < 0.1 + 1e-12);
 
+  ControllerOptions slow_options = options;
+  slow_options.max_translation_velocity = 10.0;
+  slow_options.max_translation_acceleration = 10.0;
+  slow_options.max_translation_jerk = 10000.0;
+  slow_options.trajectory_natural_frequency = 2.0;
+  ControllerOptions fast_options = slow_options;
+  fast_options.trajectory_natural_frequency = 4.0;
+  CartesianGeneratorState zero_state;
+  zero_state.pose = identityPose();
+  const CartesianGeneratorState slow_step =
+      advanceCartesianPose(slow_options, target, zero_state, 0.001);
+  const CartesianGeneratorState fast_step =
+      advanceCartesianPose(fast_options, target, zero_state, 0.001);
+  assert(norm3(fast_step.acceleration, 0) >
+         norm3(slow_step.acceleration, 0));
+  assert(affine(fast_step.pose).translation().x() >
+         affine(slow_step.pose).translation().x());
+
   CartesianPoseGenerator persistent_generator(options);
   persistent_generator.initialize(identityPose(), {}, {});
   for (int cycle = 0; cycle < 1200; ++cycle) {

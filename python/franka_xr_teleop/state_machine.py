@@ -1,4 +1,4 @@
-"""Deterministic teleoperation and recording state transitions."""
+"""Deterministic teleoperation state transitions."""
 
 from __future__ import annotations
 
@@ -10,11 +10,7 @@ from franka_xr_teleop.geometry import (
     pose7_to_matrix,
 )
 from franka_xr_teleop.input_events import InputEvents
-from franka_xr_teleop.models import (
-    ControlDecision,
-    ControlMode,
-    RecordCommand,
-)
+from franka_xr_teleop.models import ControlDecision, ControlMode
 from franka_xr_teleop.safety import (
     SafetyLimiter,
     UnsafeTargetError,
@@ -24,7 +20,7 @@ from franka_xr_teleop.xr_input import XrSnapshot
 
 
 class TeleopStateMachine:
-    """Coordinate arm activation, recording, and gripper commands."""
+    """Coordinate arm activation, safety recovery, and gripper commands."""
 
     def __init__(
         self,
@@ -47,7 +43,6 @@ class TeleopStateMachine:
         self.mode = ControlMode.HOLD
         self._robot_reference: np.ndarray | None = None
         self._previous_raw_xr: np.ndarray | None = None
-        self._recording = False
         self._rearm_required = False
         self._auto_recover_pending = False
         self._stale_pending = False
@@ -119,12 +114,10 @@ class TeleopStateMachine:
 
         if events.abort:
             self.mode = ControlMode.HOLD
-            self._recording = False
-            self._reason = "operator abort"
+            self._reason = "operator hold"
             return self._decision(
                 bridge_hold=True,
                 gripper_target=gripper_target,
-                record_command=RecordCommand.ABORT,
             )
 
         if events.grip_falling:
@@ -148,22 +141,6 @@ class TeleopStateMachine:
                 capture_source="grip_press",
             )
 
-        if events.toggle_recording:
-            self._recording = not self._recording
-            command = RecordCommand.START if self._recording else RecordCommand.SAVE
-            if self.mode is ControlMode.ACTIVE:
-                return self._update_pose(
-                    snapshot,
-                    measured_robot_pose,
-                    gripper_target,
-                    record_command=command,
-                )
-            return self._decision(
-                bridge_hold=True,
-                gripper_target=gripper_target,
-                record_command=command,
-            )
-
         if self.mode is ControlMode.ACTIVE:
             return self._update_pose(snapshot, measured_robot_pose, gripper_target)
 
@@ -178,7 +155,6 @@ class TeleopStateMachine:
         measured_robot_pose: np.ndarray,
         gripper_target: float,
         *,
-        record_command: RecordCommand = RecordCommand.NONE,
         reason: str | None = None,
         capture_source: str,
     ) -> ControlDecision:
@@ -210,7 +186,6 @@ class TeleopStateMachine:
         return self._decision(
             arm_target=safe_target,
             gripper_target=gripper_target,
-            record_command=record_command,
             mapping_capture_source=capture_source,
         )
 
@@ -219,8 +194,6 @@ class TeleopStateMachine:
         snapshot: XrSnapshot,
         measured_robot_pose: np.ndarray,
         gripper_target: float,
-        *,
-        record_command: RecordCommand = RecordCommand.NONE,
     ) -> ControlDecision:
         raw_xr = pose7_to_matrix(snapshot.right_controller_pose)
         assert self._robot_reference is not None
@@ -248,7 +221,6 @@ class TeleopStateMachine:
                 snapshot,
                 measured_robot_pose,
                 gripper_target,
-                record_command=record_command,
                 reason=f"{exc}; controller and robot references recaptured",
                 capture_source="xr_tracking_jump",
             )
@@ -256,22 +228,18 @@ class TeleopStateMachine:
             return self._hold_for_reactivation(
                 str(exc),
                 gripper_target,
-                record_command=record_command,
             )
         self._previous_raw_xr = raw_xr.copy()
         self._reason = None
         return self._decision(
             arm_target=safe_target,
             gripper_target=gripper_target,
-            record_command=record_command,
         )
 
     def _hold_for_reactivation(
         self,
         reason: str,
         gripper_target: float,
-        *,
-        record_command: RecordCommand = RecordCommand.NONE,
     ) -> ControlDecision:
         self.mode = ControlMode.HOLD
         self._rearm_required = True
@@ -279,7 +247,6 @@ class TeleopStateMachine:
         return self._decision(
             bridge_hold=True,
             gripper_target=gripper_target,
-            record_command=record_command,
         )
 
     def _decision(
@@ -288,7 +255,6 @@ class TeleopStateMachine:
         arm_target: np.ndarray | None = None,
         bridge_hold: bool = False,
         gripper_target: float | None = None,
-        record_command: RecordCommand = RecordCommand.NONE,
         mapping_capture_source: str | None = None,
     ) -> ControlDecision:
         return ControlDecision(
@@ -296,7 +262,6 @@ class TeleopStateMachine:
             arm_target=arm_target,
             bridge_hold=bridge_hold,
             gripper_target=gripper_target,
-            record_command=record_command,
             reason=self._reason,
             control_axis=(
                 "pose" if self.mode is ControlMode.ACTIVE else "hold"

@@ -11,8 +11,6 @@ def snapshot(
     *,
     grip: float = 0.0,
     trigger: float = 0.0,
-    a: bool = False,
-    b: bool = False,
     right_axis_click: bool = False,
 ) -> XrSnapshot:
     return XrSnapshot(
@@ -21,8 +19,7 @@ def snapshot(
         right_controller_pose=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
         trigger=trigger,
         grip=grip,
-        a=a,
-        b=b,
+        a=False,
         right_axis_click=right_axis_click,
     )
 
@@ -35,27 +32,15 @@ def test_grip_hysteresis_and_abort_priority():
     assert detector.update(snapshot(ts=2, grip=0.90)).grip_rising
     assert not detector.update(snapshot(ts=3, grip=0.85)).grip_falling
     assert detector.update(snapshot(ts=4, grip=0.80)).grip_falling
-    events = detector.update(snapshot(ts=5, b=True, right_axis_click=True))
+    events = detector.update(snapshot(ts=5, right_axis_click=True))
     assert events.abort
-    assert not events.toggle_recording
-
-
-def test_button_actions_are_rising_edges_and_require_release_before_retrigger():
-    detector = InputEventDetector()
-    detector.reset(snapshot())
-
-    assert detector.update(snapshot(ts=2, a=True)).recapture
-    assert not detector.update(snapshot(ts=3, a=True)).recapture
-    assert not detector.update(snapshot(ts=4, a=False)).recapture
-    assert detector.update(snapshot(ts=5, a=True)).recapture
 
 
 @pytest.mark.parametrize(
     ("previous_grip", "current", "expected"),
     [
-        (0.95, snapshot(ts=2, grip=0.0, b=True), "grip_falling"),
-        (0.0, snapshot(ts=2, grip=0.95, a=True), "grip_rising"),
-        (0.0, snapshot(ts=2, a=True, b=True), "recapture"),
+        (0.95, snapshot(ts=2, grip=0.0), "grip_falling"),
+        (0.0, snapshot(ts=2, grip=0.95), "grip_rising"),
     ],
 )
 def test_only_highest_priority_simultaneous_event_is_emitted(
@@ -72,43 +57,37 @@ def test_only_highest_priority_simultaneous_event_is_emitted(
             events.abort,
             events.grip_falling,
             events.grip_rising,
-            events.recapture,
-            events.toggle_recording,
         )
     ) == 1
 
 
 def test_duplicate_source_timestamp_does_not_create_edges_or_advance_state():
     detector = InputEventDetector()
-    detector.reset(snapshot(ts=1, b=False))
+    detector.reset(snapshot(ts=1, right_axis_click=False))
 
-    duplicate = detector.update(snapshot(ts=1, b=True))
-    next_events = detector.update(snapshot(ts=2, b=True))
+    duplicate = detector.update(snapshot(ts=1, right_axis_click=True))
+    next_events = detector.update(snapshot(ts=2, right_axis_click=True))
 
     assert not any(
         (
             duplicate.abort,
             duplicate.grip_falling,
             duplicate.grip_rising,
-            duplicate.recapture,
-            duplicate.toggle_recording,
         )
     )
-    assert next_events.toggle_recording
+    assert next_events.abort
 
 
 def test_first_update_establishes_baseline_without_synthetic_edges():
     detector = InputEventDetector()
 
-    events = detector.update(snapshot(ts=5, grip=1.0, a=True, b=True))
+    events = detector.update(snapshot(ts=5, grip=1.0, right_axis_click=True))
 
     assert not any(
         (
             events.abort,
             events.grip_falling,
             events.grip_rising,
-            events.recapture,
-            events.toggle_recording,
         )
     )
 
@@ -146,7 +125,6 @@ def test_short_partial_grip_dropout_does_not_interrupt_active_clutch():
         trigger=first_low.trigger,
         grip=first_low.grip,
         a=first_low.a,
-        b=first_low.b,
         right_axis_click=first_low.right_axis_click,
     )
     recovered = snapshot(ts=3, grip=1.0)
@@ -157,7 +135,6 @@ def test_short_partial_grip_dropout_does_not_interrupt_active_clutch():
         trigger=recovered.trigger,
         grip=recovered.grip,
         a=recovered.a,
-        b=recovered.b,
         right_axis_click=recovered.right_axis_click,
     )
 
@@ -180,7 +157,6 @@ def test_sustained_partial_release_and_zero_release_are_detected():
             trigger=value.trigger,
             grip=value.grip,
             a=value.a,
-            b=value.b,
             right_axis_click=value.right_axis_click,
         )
 

@@ -103,6 +103,7 @@ def test_native_bridge_lifecycle_and_state_forwarding(fake_native):
     assert native.hostname == "172.16.0.2"
     assert native.options.watchdog_ms == 80
     assert native.options.realtime is False
+    assert native.options.trajectory_natural_frequency == pytest.approx(2.0)
     assert native.options.cartesian_filter_cutoff_hz == pytest.approx(10.0)
     assert native.started
     assert native.hold_calls == 1

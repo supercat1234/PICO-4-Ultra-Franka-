@@ -32,8 +32,6 @@ class XrSdkProtocol(Protocol):
 
     def get_A_button(self) -> bool: ...
 
-    def get_B_button(self) -> bool: ...
-
     def get_right_axis_click(self) -> bool: ...
 
 
@@ -72,9 +70,6 @@ class XrSdkAdapter:
     def get_A_button(self) -> bool:
         return self._sdk().get_A_button()
 
-    def get_B_button(self) -> bool:
-        return self._sdk().get_B_button()
-
     def get_right_axis_click(self) -> bool:
         return self._sdk().get_right_axis_click()
 
@@ -87,7 +82,6 @@ class XrSnapshot:
     trigger: float
     grip: float
     a: bool
-    b: bool
     right_axis_click: bool
 
 
@@ -188,7 +182,6 @@ class XrReader:
                 trigger = self._sdk.get_right_trigger()
                 grip = self._sdk.get_right_grip()
                 a = self._sdk.get_A_button()
-                b = self._sdk.get_B_button()
                 axis_click = self._sdk.get_right_axis_click()
                 second_timestamp = self._sdk.get_time_stamp_ns()
 
@@ -209,7 +202,6 @@ class XrReader:
                     trigger=_analog("right trigger", trigger),
                     grip=_analog("right grip", grip),
                     a=_button("A button", a),
-                    b=_button("B button", b),
                     right_axis_click=_button("right axis click", axis_click),
                 )
             except Exception as exc:

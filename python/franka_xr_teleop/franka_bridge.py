@@ -21,6 +21,7 @@ class ControllerOptions:
     max_rotation_velocity: float = 0.3
     max_rotation_acceleration: float = 1.0
     max_rotation_jerk: float = 5.0
+    trajectory_natural_frequency: float = 2.0
     cartesian_filter_cutoff_hz: float = 10.0
 
     def __post_init__(self) -> None:
@@ -35,6 +36,7 @@ class ControllerOptions:
             "max_rotation_velocity",
             "max_rotation_acceleration",
             "max_rotation_jerk",
+            "trajectory_natural_frequency",
             "cartesian_filter_cutoff_hz",
         ):
             value = getattr(self, name)

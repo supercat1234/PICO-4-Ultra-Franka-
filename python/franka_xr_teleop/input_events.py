@@ -13,8 +13,6 @@ from franka_xr_teleop.xr_input import XrSnapshot
 class InputEvents:
     grip_rising: bool = False
     grip_falling: bool = False
-    recapture: bool = False
-    toggle_recording: bool = False
     abort: bool = False
 
 
@@ -46,16 +44,12 @@ class InputEventDetector:
         self._below_off_since_ns: int | None = None
         self._last_timestamp_ns: int | None = None
         self._grip_active = False
-        self._a = False
-        self._b = False
         self._axis_click = False
 
     def reset(self, snapshot: XrSnapshot) -> None:
         self._last_timestamp_ns = snapshot.source_timestamp_ns
         self._grip_active = snapshot.grip >= self._grip_on
         self._below_off_since_ns = None
-        self._a = snapshot.a
-        self._b = snapshot.b
         self._axis_click = snapshot.right_axis_click
 
     def update(self, snapshot: XrSnapshot) -> InputEvents:
@@ -83,9 +77,6 @@ class InputEventDetector:
         else:
             self._below_off_since_ns = None
         abort = snapshot.right_axis_click and not self._axis_click
-        recapture = snapshot.a and not self._a
-        toggle_recording = snapshot.b and not self._b
-
         if grip_rising:
             self._grip_active = True
             self._below_off_since_ns = None
@@ -93,8 +84,6 @@ class InputEventDetector:
             self._grip_active = False
             self._below_off_since_ns = None
         self._last_timestamp_ns = snapshot.source_timestamp_ns
-        self._a = snapshot.a
-        self._b = snapshot.b
         self._axis_click = snapshot.right_axis_click
 
         if abort:
@@ -103,8 +92,4 @@ class InputEventDetector:
             return InputEvents(grip_falling=True)
         if grip_rising:
             return InputEvents(grip_rising=True)
-        if recapture:
-            return InputEvents(recapture=True)
-        if toggle_recording:
-            return InputEvents(toggle_recording=True)
         return InputEvents()
