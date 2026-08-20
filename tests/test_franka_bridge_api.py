@@ -40,8 +40,21 @@ def fake_native():
             self.stop_calls += 1
 
         def get_state(self):
+            commanded_pose = np.eye(4)
+            commanded_pose[0, 3] = 0.25
+            desired_pose = np.eye(4)
+            desired_pose[1, 3] = 0.20
             return SimpleNamespace(
                 pose=np.eye(4),
+                desired_pose=desired_pose,
+                commanded_pose=commanded_pose,
+                generator_pose=np.eye(4),
+                desired_velocity=np.arange(6, dtype=float) + 10.0,
+                commanded_velocity=np.arange(6, dtype=float),
+                commanded_acceleration=np.arange(6, dtype=float) + 20.0,
+                control_command_success_rate=0.99,
+                dt_sec=0.002,
+                controller_active=True,
                 q=np.zeros(7),
                 dq=np.zeros(7),
                 wrench=np.zeros(6),
@@ -90,10 +103,20 @@ def test_native_bridge_lifecycle_and_state_forwarding(fake_native):
     assert native.hostname == "172.16.0.2"
     assert native.options.watchdog_ms == 80
     assert native.options.realtime is False
+    assert native.options.cartesian_filter_cutoff_hz == pytest.approx(10.0)
     assert native.started
     assert native.hold_calls == 1
     assert native.stop_calls == 1
     assert state.pose.shape == (4, 4)
+    assert state.desired_pose[1, 3] == pytest.approx(0.20)
+    assert state.commanded_pose[0, 3] == pytest.approx(0.25)
+    assert state.generator_pose.shape == (4, 4)
+    np.testing.assert_allclose(state.commanded_velocity, np.arange(6))
+    np.testing.assert_allclose(state.desired_velocity, np.arange(6) + 10.0)
+    np.testing.assert_allclose(state.commanded_acceleration, np.arange(6) + 20.0)
+    assert state.control_command_success_rate == pytest.approx(0.99)
+    assert state.dt_sec == pytest.approx(0.002)
+    assert state.controller_active
     assert state.q.shape == (7,)
 
 
@@ -111,17 +134,23 @@ def test_fake_bridge_is_hardware_free_and_copies_values():
     bridge.request_stop()
 
     assert bridge.get_state().pose[0, 3] == 0.0
+    assert bridge.get_state().commanded_pose[0, 3] == 0.0
+    assert bridge.get_state().generator_pose[0, 3] == 0.0
+    assert bridge.get_state().commanded_velocity.shape == (6,)
+    assert not bridge.get_state().controller_active
     assert bridge.targets[0][1, 3] == pytest.approx(-0.05)
     assert bridge.hold_calls == 1
     assert bridge.stop_calls == 1
 
 
 def test_compiled_native_object_is_constructible_without_connecting():
-    pytest.importorskip("franka_xr_teleop._franka_bridge")
+    native = pytest.importorskip("franka_xr_teleop._franka_bridge")
+    assert issubclass(native.GripperCommandException, RuntimeError)
     bridge = NativeFrankaBridge("unused.invalid", options=ControllerOptions(realtime=False))
     bridge.set_target(np.eye(4), heartbeat_ns=1)
     bridge.hold()
     assert bridge.get_state().pose.shape == (4, 4)
+    assert bridge.get_state().commanded_pose.shape == (4, 4)
     bridge.request_stop()
 
 
@@ -132,6 +161,15 @@ def test_read_once_wrapper_uses_read_only_native_entrypoint():
             calls.append((hostname, realtime))
             or SimpleNamespace(
                 pose=np.eye(4),
+                desired_pose=np.eye(4),
+                commanded_pose=np.eye(4),
+                generator_pose=np.eye(4),
+                desired_velocity=np.zeros(6),
+                commanded_velocity=np.zeros(6),
+                commanded_acceleration=np.zeros(6),
+                control_command_success_rate=1.0,
+                dt_sec=0.0,
+                controller_active=False,
                 q=np.arange(7),
                 dq=np.zeros(7),
                 wrench=np.zeros(6),
@@ -144,3 +182,8 @@ def test_read_once_wrapper_uses_read_only_native_entrypoint():
     state = read_robot_state_once("172.16.0.2", realtime=False, native_module=native)
     assert calls == [("172.16.0.2", False)]
     assert state.timestamp_ns == 456
+    assert state.commanded_pose.shape == (4, 4)
+    assert state.generator_pose.shape == (4, 4)
+    assert state.commanded_velocity.shape == (6,)
+    assert state.desired_velocity.shape == (6,)
+    assert state.commanded_acceleration.shape == (6,)

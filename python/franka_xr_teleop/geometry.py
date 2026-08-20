@@ -10,6 +10,18 @@ from scipy.spatial.transform import Rotation
 
 
 _TRANSFORM_SHAPE = (4, 4)
+_FRONT_FACING_WORLD_TO_FRANKA = np.diag([-1.0, -1.0, 1.0])
+
+
+def _positive_real(value: object, *, name: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, Real)
+        or not np.isfinite(value)
+        or value <= 0.0
+    ):
+        raise ValueError(f"{name} must be a finite positive number")
+    return float(value)
 
 
 def _as_transform(value: object, *, name: str) -> np.ndarray:
@@ -69,6 +81,72 @@ def matrix_to_action6(matrix: np.ndarray) -> np.ndarray:
     )
 
 
+def front_facing_franka_axis_map(xr_to_world: np.ndarray) -> np.ndarray:
+    """Compose the XR sample world frame with a front-facing Franka base.
+
+    XRoboToolkit's sample ``R_HEADSET_TO_WORLD`` produces a forward-left-up
+    operator frame. A Franka viewed from the front has the opposite horizontal
+    X/Y directions, while Z remains up.
+    """
+    axis_map = np.asarray(xr_to_world, dtype=float)
+    if axis_map.shape != (3, 3) or not np.all(np.isfinite(axis_map)):
+        raise ValueError("xr_to_world must be a finite (3, 3) matrix")
+    result = _FRONT_FACING_WORLD_TO_FRANKA @ axis_map
+    if not np.allclose(result.T @ result, np.eye(3), atol=1e-7) or not np.isclose(
+        np.linalg.det(result), 1.0, atol=1e-7
+    ):
+        raise ValueError("xr_to_world must be a proper rotation matrix")
+    return result
+
+
+class XrPoseStabilizer:
+    """Suppress small tracking noise and low-pass larger raw XR pose changes."""
+
+    def __init__(
+        self,
+        translation_deadband_m: float,
+        rotation_deadband_rad: float,
+        alpha: float,
+    ) -> None:
+        self.translation_deadband_m = _positive_real(
+            translation_deadband_m, name="translation_deadband_m"
+        )
+        self.rotation_deadband_rad = _positive_real(
+            rotation_deadband_rad, name="rotation_deadband_rad"
+        )
+        if (
+            isinstance(alpha, bool)
+            or not isinstance(alpha, Real)
+            or not np.isfinite(alpha)
+            or not 0.0 < alpha <= 1.0
+        ):
+            raise ValueError("alpha must be within (0, 1]")
+        self.alpha = float(alpha)
+        self._filtered: np.ndarray | None = None
+
+    def reset(self, pose: np.ndarray) -> np.ndarray:
+        self._filtered = _as_transform(pose, name="pose").copy()
+        return self._filtered.copy()
+
+    def update(self, pose: np.ndarray) -> np.ndarray:
+        current = _as_transform(pose, name="pose")
+        if self._filtered is None:
+            return self.reset(current)
+
+        delta_translation = current[:3, 3] - self._filtered[:3, 3]
+        if np.linalg.norm(delta_translation) > self.translation_deadband_m:
+            self._filtered[:3, 3] += self.alpha * delta_translation
+
+        delta_rotation = current[:3, :3] @ self._filtered[:3, :3].T
+        rotation_vector = Rotation.from_matrix(delta_rotation).as_rotvec()
+        if np.linalg.norm(rotation_vector) > self.rotation_deadband_rad:
+            self._filtered[:3, :3] = (
+                Rotation.from_rotvec(self.alpha * rotation_vector).as_matrix()
+                @ self._filtered[:3, :3]
+            )
+        return self._filtered.copy()
+
+
 class RelativePoseMapper:
     """Map XR motion relative to captured XR and robot reference poses."""
 
@@ -112,27 +190,73 @@ class RelativePoseMapper:
         self._xr_reference = captured_xr
         self._robot_reference = captured_robot
 
-    def target(self, xr_now: np.ndarray) -> np.ndarray:
-        """Return the robot target corresponding to the current XR pose."""
+    def target(
+        self,
+        xr_now: np.ndarray,
+        *,
+        translation_enabled: bool = True,
+        rotation_enabled: bool = True,
+    ) -> np.ndarray:
+        """Return a target with independently clutched translation and rotation."""
         if self._xr_reference is None or self._robot_reference is None:
             raise RuntimeError("capture() must be called before target()")
+        if type(translation_enabled) is not bool:
+            raise ValueError("translation_enabled must be a boolean")
+        if type(rotation_enabled) is not bool:
+            raise ValueError("rotation_enabled must be a boolean")
         current = _as_transform(xr_now, name="xr_now")
         xr_reference = self._xr_reference
         robot_reference = self._robot_reference
 
-        delta_p_robot = (
-            self._position_scale
-            * self._xr_to_robot
-            @ (current[:3, 3] - xr_reference[:3, 3])
-        )
-        delta_r_xr = current[:3, :3] @ xr_reference[:3, :3].T
-        delta_r_robot = self._xr_to_robot @ delta_r_xr @ self._xr_to_robot.T
-        scaled = Rotation.from_rotvec(
-            self._rotation_scale
-            * Rotation.from_matrix(delta_r_robot).as_rotvec()
-        )
+        delta_p_robot = np.zeros(3)
+        if translation_enabled:
+            delta_p_robot = (
+                self._position_scale
+                * self._xr_to_robot
+                @ (current[:3, 3] - xr_reference[:3, 3])
+            )
+
+        scaled_rotation = np.eye(3)
+        if rotation_enabled:
+            delta_r_xr = current[:3, :3] @ xr_reference[:3, :3].T
+            delta_r_robot = self._xr_to_robot @ delta_r_xr @ self._xr_to_robot.T
+            scaled_rotation = Rotation.from_rotvec(
+                self._rotation_scale
+                * Rotation.from_matrix(delta_r_robot).as_rotvec()
+            ).as_matrix()
 
         target = np.eye(4)
-        target[:3, :3] = scaled.as_matrix() @ robot_reference[:3, :3]
+        target[:3, :3] = scaled_rotation @ robot_reference[:3, :3]
         target[:3, 3] = robot_reference[:3, 3] + delta_p_robot
         return target
+
+    def align_translation_reference(
+        self,
+        xr_now: np.ndarray,
+        accepted_robot_position: Sequence[float] | np.ndarray,
+    ) -> None:
+        """Discard translation overshoot while preserving the robot envelope.
+
+        After a target is clamped, remap the current XR position exactly onto
+        the accepted boundary. A subsequent reverse hand movement therefore
+        moves the target immediately instead of first traversing hidden
+        out-of-envelope distance.
+        """
+        if self._xr_reference is None or self._robot_reference is None:
+            raise RuntimeError("capture() must be called before alignment")
+        current = _as_transform(xr_now, name="xr_now")
+        try:
+            accepted = np.asarray(accepted_robot_position, dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "accepted_robot_position must contain numeric values"
+            ) from exc
+        if accepted.shape != (3,) or not np.all(np.isfinite(accepted)):
+            raise ValueError("accepted_robot_position must be a finite 3-vector")
+        if self._position_scale == 0.0:
+            return
+        accepted_delta_robot = accepted - self._robot_reference[:3, 3]
+        accepted_delta_xr = (
+            self._xr_to_robot.T @ accepted_delta_robot / self._position_scale
+        )
+        self._xr_reference[:3, 3] = current[:3, 3] - accepted_delta_xr

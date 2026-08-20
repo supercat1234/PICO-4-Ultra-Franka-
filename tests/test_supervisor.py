@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import json
 from dataclasses import replace
 
 import numpy as np
@@ -12,12 +13,11 @@ from franka_xr_teleop.cli import (
     require_move_acknowledgement,
 )
 from franka_xr_teleop.franka_bridge import FakeFrankaBridge, StateSnapshot
-from franka_xr_teleop.geometry import RelativePoseMapper
+from franka_xr_teleop.geometry import RelativePoseMapper, XrPoseStabilizer
 from franka_xr_teleop.input_events import InputEventDetector, InputEvents
 from franka_xr_teleop.models import (
     ControlDecision,
     ControlMode,
-    GripperCommand,
     RecordCommand,
 )
 from franka_xr_teleop.safety import SafetyLimiter
@@ -77,10 +77,22 @@ class FakeRecorder:
 class FakeGripper:
     accepted_target_width = 0.08
     measured_width = 0.08
+    is_grasped = False
     last_error: Exception | None = None
 
-    def submit(self, command: object) -> bool:
+    def __init__(self) -> None:
+        self.warning_calls = 0
+        self.warning_on_call: int | None = None
+
+    def submit(self, target: object) -> bool:
+        self.accepted_target_width = 0.08 * (1.0 - float(target))
         return True
+
+    def take_warning(self) -> str | None:
+        self.warning_calls += 1
+        if self.warning_calls == self.warning_on_call:
+            return "gripper lost the grasped object"
+        return None
 
 
 def snapshot(
@@ -88,15 +100,17 @@ def snapshot(
     *,
     x: float = 0.0,
     grip: float = 0.0,
+    trigger: float = 0.5,
+    a: bool = False,
     axis: bool = False,
 ) -> XrSnapshot:
     return XrSnapshot(
         source_timestamp_ns=ts,
         host_received_monotonic_ns=ts,
         right_controller_pose=(x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
-        trigger=0.5,
+        trigger=trigger,
         grip=grip,
-        a=False,
+        a=a,
         b=False,
         right_axis_click=axis,
     )
@@ -108,18 +122,12 @@ def make_machine() -> TeleopStateMachine:
         position_scale=0.5,
         rotation_scale=0.5,
     )
-    limiter = SafetyLimiter(
-        max_translation_velocity=10.0,
-        max_rotation_velocity=10.0,
-        activation_envelope_m=1.0,
-        jump_translation_m=0.2,
-        jump_rotation_rad=np.pi,
-        max_translation_acceleration=1000.0,
-        max_rotation_acceleration=1000.0,
-        max_translation_jerk=100_000.0,
-        max_rotation_jerk=100_000.0,
+    limiter = SafetyLimiter(1.0, 0.2, np.pi)
+    return TeleopStateMachine(
+        mapper=mapper,
+        limiter=limiter,
+        stabilizer=XrPoseStabilizer(1e-6, 1e-6, 1.0),
     )
-    return TeleopStateMachine(mapper=mapper, limiter=limiter)
 
 
 def make_supervisor(
@@ -201,7 +209,7 @@ def test_each_tick_reads_robot_once_and_preserves_core_operation_order():
                 mode=ControlMode.HOLD,
                 arm_target=None,
                 bridge_hold=True,
-                gripper_command=GripperCommand.NONE,
+                gripper_target=0.5,
                 record_command=RecordCommand.NONE,
             )
 
@@ -224,6 +232,132 @@ def test_each_tick_reads_robot_once_and_preserves_core_operation_order():
     supervisor.run(max_ticks=1)
 
     assert calls == ["robot", "xr", "events", "decision", "arm", "sleep"]
+
+
+def test_supervisor_submits_binary_trigger_and_records_target_width():
+    gripper = FakeGripper()
+    recorder = FakeRecorder()
+    supervisor = TeleopSupervisor(
+        xr_reader=ReplayXrReader([snapshot(1, trigger=0.25)]),
+        event_detector=InputEventDetector(),
+        state_machine=make_machine(),
+        bridge=FakeFrankaBridge(initial_pose=np.eye(4)),
+        gripper=gripper,
+        recorder=recorder,
+        clock=FakeClock(),
+        task="binary hand",
+    )
+
+    supervisor.run(max_ticks=1)
+
+    assert gripper.accepted_target_width == pytest.approx(0.08)
+    assert recorder.frames[0]["action"][6] == pytest.approx(0.08)
+
+
+def test_gripper_warning_does_not_hold_active_arm_and_is_recorded():
+    gripper = FakeGripper()
+    gripper.warning_on_call = 3
+    gripper.is_grasped = False
+    recorder = FakeRecorder()
+    supervisor = TeleopSupervisor(
+        xr_reader=ReplayXrReader(
+            [
+                snapshot(1, grip=0.0),
+                snapshot(2, grip=0.95),
+                snapshot(3, grip=0.95),
+            ]
+        ),
+        event_detector=InputEventDetector(),
+        state_machine=make_machine(),
+        bridge=FakeFrankaBridge(initial_pose=np.eye(4)),
+        gripper=gripper,
+        recorder=recorder,
+        clock=FakeClock(),
+        task="carry object",
+    )
+
+    supervisor.run(max_ticks=3)
+
+    assert supervisor.state_machine.mode is ControlMode.ACTIVE
+    assert supervisor.reasons[-1] == {
+        "source": "gripper_warning",
+        "mode": "ACTIVE",
+        "message": "gripper lost the grasped object",
+    }
+    assert recorder.frames[-1]["diagnostic.robot.gripper_is_grasped"].tolist() == [
+        False
+    ]
+
+
+def test_optional_control_diagnostic_reports_command_chain():
+    output: list[str] = []
+    supervisor = TeleopSupervisor(
+        xr_reader=ReplayXrReader([snapshot(1, trigger=0.25)]),
+        event_detector=InputEventDetector(),
+        state_machine=make_machine(),
+        bridge=FakeFrankaBridge(initial_pose=np.eye(4)),
+        gripper=FakeGripper(),
+        recorder=FakeRecorder(recording=False),
+        clock=FakeClock(),
+        task="diagnostic",
+        diagnostic_output=output.append,
+        diagnostic_period_ticks=1,
+    )
+
+    supervisor.run(max_ticks=1)
+
+    diagnostic = json.loads(output[0])
+    assert diagnostic["control_mode"] == "HOLD"
+    assert diagnostic["trigger"] == pytest.approx(0.25)
+    assert diagnostic["grip"] == pytest.approx(0.0)
+    assert diagnostic["measured_xyz"] == [0.0, 0.0, 0.0]
+    assert diagnostic["desired_xyz"] == [0.0, 0.0, 0.0]
+    assert diagnostic["commanded_xyz"] == [0.0, 0.0, 0.0]
+    assert diagnostic["target_rotvec"] == [0.0, 0.0, 0.0]
+    assert diagnostic["measured_rotvec"] == [0.0, 0.0, 0.0]
+    assert diagnostic["commanded_rotvec"] == [0.0, 0.0, 0.0]
+    assert diagnostic["a"] is False
+    assert diagnostic["xr_source_timestamp_ns"] == 1
+    assert diagnostic["xr_raw_xyz"] == [0.0, 0.0, 0.0]
+    assert diagnostic["xr_raw_rotvec"] == [0.0, 0.0, 0.0]
+    assert diagnostic["generator_xyz"] == [0.0, 0.0, 0.0]
+    assert diagnostic["desired_twist"] == [0.0] * 6
+    assert diagnostic["commanded_twist"] == [0.0] * 6
+    assert diagnostic["commanded_acceleration"] == [0.0] * 6
+    assert diagnostic["control_command_success_rate"] == pytest.approx(1.0)
+    assert diagnostic["dt_sec"] == pytest.approx(0.0)
+
+
+def test_a_does_not_emit_mapping_recapture_event():
+    output: list[str] = []
+    supervisor = TeleopSupervisor(
+        xr_reader=ReplayXrReader(
+            [
+                snapshot(1),
+                snapshot(2, grip=0.95),
+                snapshot(3, x=0.02, grip=0.95, a=True),
+            ]
+        ),
+        event_detector=InputEventDetector(),
+        state_machine=make_machine(),
+        bridge=FakeFrankaBridge(initial_pose=np.eye(4)),
+        gripper=FakeGripper(),
+        recorder=FakeRecorder(recording=False),
+        clock=FakeClock(),
+        task="diagnostic",
+        diagnostic_output=output.append,
+        diagnostic_period_ticks=30,
+    )
+
+    supervisor.run(max_ticks=3)
+
+    messages = [json.loads(line) for line in output]
+    capture_sources = [
+        message["source"]
+        for message in messages
+        if message.get("event") == "mapping_recaptured"
+    ]
+    assert capture_sources == ["grip_press"]
 
 
 @pytest.mark.parametrize(
@@ -344,6 +478,134 @@ def test_xr_read_and_stale_failures_hold_with_structured_reason(stale: bool):
     )
 
 
+def test_repeated_xr_stale_is_reported_once_and_recovery_is_explicit():
+    class IntermittentReader(ReplayXrReader):
+        def __init__(self) -> None:
+            super().__init__([snapshot(10), snapshot(10), snapshot(11)])
+            self._stale = iter([True, True, False])
+
+        def is_stale(self) -> bool:
+            return next(self._stale)
+
+        def freshness_age_ns(self) -> int:
+            return 250_000_000
+
+        @property
+        def stale_timeout_ns(self) -> int:
+            return 200_000_000
+
+    supervisor = make_supervisor(
+        FakeClock(),
+        IntermittentReader(),
+        FakeFrankaBridge(initial_pose=np.eye(4)),
+        FakeRecorder(recording=False),
+    )
+
+    supervisor.run(max_ticks=3)
+
+    assert [reason["source"] for reason in supervisor.reasons] == [
+        "xr_stale",
+        "xr_recovered",
+    ]
+    assert "frame_age_ms=250" in supervisor.reasons[0]["message"]
+    assert "source_timestamp_ns=10" in supervisor.reasons[0]["message"]
+
+
+def test_brief_xr_stale_holds_arm_but_preserves_active_mapping():
+    class BriefStaleReader(ReplayXrReader):
+        def __init__(self) -> None:
+            super().__init__(
+                [
+                    snapshot(1, grip=0.0),
+                    snapshot(2, x=0.0, grip=0.95),
+                    snapshot(2, x=0.0, grip=0.95),
+                    snapshot(3, x=0.1, grip=0.95),
+                ]
+            )
+            self._states = iter(
+                [
+                    (False, 0),
+                    (False, 0),
+                    (True, 250_000_000),
+                    (False, 0),
+                ]
+            )
+            self._age_ns = 0
+
+        def is_stale(self) -> bool:
+            stale, self._age_ns = next(self._states)
+            return stale
+
+        def freshness_age_ns(self) -> int:
+            return self._age_ns
+
+        @property
+        def stale_timeout_ns(self) -> int:
+            return 200_000_000
+
+    bridge = FakeFrankaBridge(initial_pose=np.eye(4))
+    supervisor = make_supervisor(
+        FakeClock(),
+        BriefStaleReader(),
+        bridge,
+        FakeRecorder(recording=False),
+    )
+
+    supervisor.run(max_ticks=4)
+
+    assert bridge.hold_calls >= 1
+    assert supervisor.state_machine.mode is ControlMode.ACTIVE
+    assert bridge.targets[-1][1, 3] == pytest.approx(-0.05)
+
+
+def test_sustained_xr_stale_recaptures_mapping_on_recovery():
+    class SustainedStaleReader(ReplayXrReader):
+        def __init__(self) -> None:
+            super().__init__(
+                [
+                    snapshot(1, grip=0.0),
+                    snapshot(2, x=0.0, grip=0.95),
+                    snapshot(2, x=0.0, grip=0.95),
+                    snapshot(2, x=0.0, grip=0.95),
+                    snapshot(3, x=0.1, grip=0.95),
+                ]
+            )
+            self._states = iter(
+                [
+                    (False, 0),
+                    (False, 0),
+                    (True, 250_000_000),
+                    (True, 1_100_000_000),
+                    (False, 0),
+                ]
+            )
+            self._age_ns = 0
+
+        def is_stale(self) -> bool:
+            stale, self._age_ns = next(self._states)
+            return stale
+
+        def freshness_age_ns(self) -> int:
+            return self._age_ns
+
+        @property
+        def stale_timeout_ns(self) -> int:
+            return 200_000_000
+
+    bridge = FakeFrankaBridge(initial_pose=np.eye(4))
+    supervisor = make_supervisor(
+        FakeClock(),
+        SustainedStaleReader(),
+        bridge,
+        FakeRecorder(recording=False),
+    )
+
+    supervisor.run(max_ticks=5)
+
+    assert supervisor.state_machine.mode is ControlMode.ACTIVE
+    assert bridge.targets[-1][1, 3] == pytest.approx(0.0)
+
+
 def test_recorder_failure_holds_and_invalidates_supervisor_recording():
     class FailingRecorder(FakeRecorder):
         def add_frame(self, frame: dict[str, object]) -> None:
@@ -361,18 +623,18 @@ def test_recorder_failure_holds_and_invalidates_supervisor_recording():
     assert bridge.hold_calls >= 1
 
 
-def test_teleop_requires_literal_move_before_starting_bridge():
+def test_teleop_requires_lowercase_y_before_starting_bridge():
     bridge = FakeFrankaBridge(initial_pose=np.eye(4))
     output: list[str] = []
 
     assert not require_move_acknowledgement(
-        bridge, input_fn=lambda _: "move", output_fn=output.append
+        bridge, input_fn=lambda _: "MOVE", output_fn=output.append
     )
     assert not bridge.started
     assert any("motion" in line.lower() for line in output)
 
     assert require_move_acknowledgement(
-        bridge, input_fn=lambda _: "MOVE", output_fn=output.append
+        bridge, input_fn=lambda _: "y", output_fn=output.append
     )
     assert bridge.started
 
@@ -413,19 +675,56 @@ def test_xr_readiness_failure_does_not_start_bridge():
     assert any("XR not ready" in line for line in output)
 
 
-def test_released_xr_then_move_starts_bridge():
+def test_released_xr_then_y_starts_bridge():
     bridge = FakeFrankaBridge(initial_pose=np.eye(4))
 
     enabled = enable_motion_after_xr_ready(
         ReplayXrReader([snapshot(1, grip=0.0)]),
         bridge,
         grip_off=0.8,
-        input_fn=lambda _: "MOVE",
+        input_fn=lambda _: "y",
         output_fn=lambda _: None,
     )
 
     assert enabled
     assert bridge.started
+
+
+def test_franka_readiness_failure_stops_started_bridge():
+    class NeverReadyBridge(FakeFrankaBridge):
+        def start(self) -> None:
+            self.started = True
+
+    class StartupClock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+        def sleep(self, seconds: float) -> None:
+            self.now += seconds
+
+    bridge = NeverReadyBridge(initial_pose=np.eye(4))
+    output: list[str] = []
+    clock = StartupClock()
+
+    enabled = enable_motion_after_xr_ready(
+        ReplayXrReader([snapshot(1, grip=0.0)]),
+        bridge,
+        grip_off=0.8,
+        timeout_s=0.02,
+        poll_interval_s=0.01,
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+        input_fn=lambda _: "y",
+        output_fn=output.append,
+    )
+
+    assert not enabled
+    assert bridge.started
+    assert bridge.stop_calls == 1
+    assert any("Franka not ready" in line for line in output)
 
 
 def test_dry_run_needs_no_xr_sdk_franka_or_lerobot(monkeypatch, tmp_path):

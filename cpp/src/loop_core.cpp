@@ -70,15 +70,20 @@ std::optional<TargetSnapshot> TargetMailbox::tryRead() const noexcept {
 LoopCore::LoopCore(std::chrono::nanoseconds watchdog_timeout) noexcept
     : watchdog_timeout_ns_(static_cast<std::uint64_t>(watchdog_timeout.count())) {}
 
-void LoopCore::initialize(const PoseMatrix& pose) noexcept { target_ = pose; }
+void LoopCore::initialize(const PoseMatrix& pose) noexcept {
+  target_ = pose;
+  hold_pose_ = pose;
+  active_ = false;
+}
 
-bool LoopCore::accept(const TargetSnapshot& target) noexcept {
+bool LoopCore::accept(const TargetSnapshot& target,
+                      const PoseMatrix& current_commanded_pose) noexcept {
   if (target.sequence <= sequence_) {
     return false;
   }
   if (!target.active) {
     sequence_ = target.sequence;
-    active_ = false;
+    hold(current_commanded_pose);
     return true;
   }
   target_ = target.pose;
@@ -88,7 +93,12 @@ bool LoopCore::accept(const TargetSnapshot& target) noexcept {
   return true;
 }
 
-void LoopCore::hold() noexcept { active_ = false; }
+void LoopCore::hold(const PoseMatrix& current_commanded_pose) noexcept {
+  if (active_) {
+    hold_pose_ = current_commanded_pose;
+  }
+  active_ = false;
+}
 
 bool LoopCore::watchdogExpired(std::uint64_t now_ns) const noexcept {
   return active_ && now_ns > heartbeat_ns_ &&
@@ -99,8 +109,8 @@ bool LoopCore::active() const noexcept { return active_; }
 
 const PoseMatrix& LoopCore::target() const noexcept { return target_; }
 
-const PoseMatrix& LoopCore::desiredPose(const PoseMatrix& hold_pose) const noexcept {
-  return active_ ? target_ : hold_pose;
+const PoseMatrix& LoopCore::desiredPose() const noexcept {
+  return active_ ? target_ : hold_pose_;
 }
 
 }  // namespace franka_xr_teleop

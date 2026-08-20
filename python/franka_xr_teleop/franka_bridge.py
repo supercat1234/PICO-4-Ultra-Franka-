@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
@@ -21,6 +21,7 @@ class ControllerOptions:
     max_rotation_velocity: float = 0.3
     max_rotation_acceleration: float = 1.0
     max_rotation_jerk: float = 5.0
+    cartesian_filter_cutoff_hz: float = 10.0
 
     def __post_init__(self) -> None:
         if type(self.watchdog_ms) is not int or self.watchdog_ms <= 0:
@@ -34,20 +35,32 @@ class ControllerOptions:
             "max_rotation_velocity",
             "max_rotation_acceleration",
             "max_rotation_jerk",
+            "cartesian_filter_cutoff_hz",
         ):
             value = getattr(self, name)
             if not np.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
+        if self.cartesian_filter_cutoff_hz > 1000.0:
+            raise ValueError("cartesian_filter_cutoff_hz must not exceed 1000 Hz")
 
 
 @dataclass(frozen=True, slots=True)
 class StateSnapshot:
     pose: FloatArray
+    desired_pose: FloatArray
+    commanded_pose: FloatArray
+    generator_pose: FloatArray
+    desired_velocity: FloatArray
+    commanded_velocity: FloatArray
+    commanded_acceleration: FloatArray
     q: FloatArray
     dq: FloatArray
     wrench: FloatArray
     timestamp_ns: int
+    control_command_success_rate: float
+    dt_sec: float
     watchdog_expired: bool = False
+    controller_active: bool = False
     worker_error: str = ""
 
 
@@ -85,11 +98,32 @@ def _validated_pose(pose: NDArray[Any]) -> FloatArray:
 def _copy_state(state: Any) -> StateSnapshot:
     return StateSnapshot(
         pose=np.array(state.pose, dtype=np.float64, copy=True).reshape(4, 4),
+        desired_pose=np.array(
+            state.desired_pose, dtype=np.float64, copy=True
+        ).reshape(4, 4),
+        commanded_pose=np.array(
+            state.commanded_pose, dtype=np.float64, copy=True
+        ).reshape(4, 4),
+        generator_pose=np.array(
+            state.generator_pose, dtype=np.float64, copy=True
+        ).reshape(4, 4),
+        desired_velocity=np.array(
+            state.desired_velocity, dtype=np.float64, copy=True
+        ),
+        commanded_velocity=np.array(
+            state.commanded_velocity, dtype=np.float64, copy=True
+        ),
+        commanded_acceleration=np.array(
+            state.commanded_acceleration, dtype=np.float64, copy=True
+        ),
         q=np.array(state.q, dtype=np.float64, copy=True),
         dq=np.array(state.dq, dtype=np.float64, copy=True),
         wrench=np.array(state.wrench, dtype=np.float64, copy=True),
         timestamp_ns=int(state.timestamp_ns),
+        control_command_success_rate=float(state.control_command_success_rate),
+        dt_sec=float(state.dt_sec),
         watchdog_expired=bool(state.watchdog_expired),
+        controller_active=bool(state.controller_active),
         worker_error=str(state.worker_error),
     )
 
@@ -142,10 +176,18 @@ class FakeFrankaBridge:
         pose = _validated_pose(initial_pose)
         self._state = StateSnapshot(
             pose=pose,
+            desired_pose=pose.copy(),
+            commanded_pose=pose.copy(),
+            generator_pose=pose.copy(),
+            desired_velocity=np.zeros(6),
+            commanded_velocity=np.zeros(6),
+            commanded_acceleration=np.zeros(6),
             q=np.zeros(7),
             dq=np.zeros(7),
             wrench=np.zeros(6),
             timestamp_ns=0,
+            control_command_success_rate=1.0,
+            dt_sec=0.0,
         )
         self.targets: list[FloatArray] = []
         self.heartbeats_ns: list[int] = []
@@ -155,6 +197,7 @@ class FakeFrankaBridge:
 
     def start(self) -> None:
         self.started = True
+        self._state = replace(self._state, timestamp_ns=1)
 
     def set_target(
         self, pose: NDArray[Any], heartbeat_ns: int | None = None
@@ -171,11 +214,20 @@ class FakeFrankaBridge:
     def get_state(self) -> StateSnapshot:
         return StateSnapshot(
             pose=self._state.pose.copy(),
+            desired_pose=self._state.desired_pose.copy(),
+            commanded_pose=self._state.commanded_pose.copy(),
+            generator_pose=self._state.generator_pose.copy(),
+            desired_velocity=self._state.desired_velocity.copy(),
+            commanded_velocity=self._state.commanded_velocity.copy(),
+            commanded_acceleration=self._state.commanded_acceleration.copy(),
             q=self._state.q.copy(),
             dq=self._state.dq.copy(),
             wrench=self._state.wrench.copy(),
             timestamp_ns=self._state.timestamp_ns,
+            control_command_success_rate=self._state.control_command_success_rate,
+            dt_sec=self._state.dt_sec,
             watchdog_expired=self._state.watchdog_expired,
+            controller_active=self._state.controller_active,
             worker_error=self._state.worker_error,
         )
 

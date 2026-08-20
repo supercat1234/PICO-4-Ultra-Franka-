@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import time
 from numbers import Integral
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 import numpy as np
 
 from franka_xr_teleop.franka_bridge import FrankaBridgeProtocol, StateSnapshot
-from franka_xr_teleop.geometry import matrix_to_action6, matrix_to_pose7
+from franka_xr_teleop.geometry import (
+    matrix_to_action6,
+    matrix_to_pose7,
+    pose7_to_matrix,
+)
 from franka_xr_teleop.input_events import InputEventDetector
 from franka_xr_teleop.models import ControlDecision, ControlMode, RecordCommand
 from franka_xr_teleop.state_machine import TeleopStateMachine
+from franka_xr_teleop.terminal import colorize_status_line
 from franka_xr_teleop.xr_input import XrReader, XrSnapshot
 
 
@@ -49,7 +55,12 @@ class GripperProtocol(Protocol):
     @property
     def last_error(self) -> Exception | None: ...
 
+    @property
+    def is_grasped(self) -> bool: ...
+
     def submit(self, command: object) -> bool: ...
+
+    def take_warning(self) -> str | None: ...
 
 
 class RecorderProtocol(Protocol):
@@ -72,6 +83,7 @@ def build_frame(
     applied_target: np.ndarray,
     measured_gripper_width: float,
     target_gripper_width: float,
+    gripper_is_grasped: bool,
 ) -> dict[str, Any]:
     """Build one schema-complete frame from the exact applied safe target."""
     measured_action = matrix_to_action6(robot.pose)
@@ -90,6 +102,9 @@ def build_frame(
         ),
         "diagnostic.robot.gripper_width": np.array(
             [measured_gripper_width], dtype=np.float32
+        ),
+        "diagnostic.robot.gripper_is_grasped": np.array(
+            [gripper_is_grasped], dtype=np.bool_
         ),
         "diagnostic.robot.timestamp_ns": np.array(
             [robot.timestamp_ns], dtype=np.int64
@@ -124,11 +139,18 @@ class TeleopSupervisor:
         clock: Clock,
         task: str,
         rate_hz: int = 30,
+        diagnostic_output: Callable[[str], object] | None = None,
+        diagnostic_period_ticks: int = 30,
+        xr_rebase_timeout_ns: int = 1_000_000_000,
     ) -> None:
         if type(rate_hz) is not int or rate_hz <= 0:
             raise ValueError("rate_hz must be a positive integer")
         if not isinstance(task, str) or not task:
             raise ValueError("task must be a non-empty string")
+        if type(diagnostic_period_ticks) is not int or diagnostic_period_ticks <= 0:
+            raise ValueError("diagnostic_period_ticks must be a positive integer")
+        if type(xr_rebase_timeout_ns) is not int or xr_rebase_timeout_ns <= 0:
+            raise ValueError("xr_rebase_timeout_ns must be a positive integer")
         self.xr_reader = xr_reader
         self.event_detector = event_detector
         self.state_machine = state_machine
@@ -138,9 +160,17 @@ class TeleopSupervisor:
         self.clock = clock
         self.task = task
         self.period_ns = 1_000_000_000 // rate_hz
+        self.diagnostic_output = diagnostic_output
+        self.diagnostic_period_ticks = diagnostic_period_ticks
+        self.xr_rebase_timeout_ns = xr_rebase_timeout_ns
+        self._diagnostic_tick = 0
         self.reasons: list[dict[str, str]] = []
         self._recording = bool(getattr(recorder, "is_recording", False))
         self._applied_target: np.ndarray | None = None
+        self._last_control_signature: tuple[ControlMode, str] | None = None
+        self._last_hold_source: str | None = None
+        self._xr_stale_active = False
+        self._xr_rebase_required = False
 
     def run(self, *, max_ticks: int | None = None) -> None:
         if max_ticks is not None and (
@@ -180,25 +210,55 @@ class TeleopSupervisor:
             self._hold("gripper", str(self.gripper.last_error))
             return
 
+        warning_reader = getattr(self.gripper, "take_warning", None)
+        if callable(warning_reader):
+            gripper_warning = warning_reader()
+            if gripper_warning is not None:
+                self._emit_reason(
+                    "gripper_warning", self.state_machine.mode, gripper_warning
+                )
+
         if bool(getattr(self.recorder, "poisoned", False)):
             self._hold("recorder", "recorder is poisoned")
             self._recording = False
             return
 
+        xr_recovered = False
         try:
             xr = self.xr_reader.read()
             if self.xr_reader.is_stale():
-                self._hold("xr_stale", "XR snapshot exceeded freshness timeout")
+                self._xr_stale_active = True
+                self._hold_xr_stale(self._xr_stale_message(xr))
                 return
+            xr_recovered = self._xr_stale_active
+            self._xr_stale_active = False
+            self._xr_rebase_required = False
+            self._last_hold_source = None
         except Exception as exc:
+            self._xr_stale_active = True
             self._hold("xr_read", str(exc))
             return
 
         events = self.event_detector.update(xr)
         now_ns = self.clock.monotonic_ns()
         decision = self.state_machine.step(xr, events, robot.pose, now_ns)
+        if xr_recovered:
+            recovery_message = (
+                "XR stream recovered; current controller and robot references "
+                "automatically recaptured"
+                if decision.mapping_capture_source == "xr_recovery"
+                else (
+                    "XR stream recovered; active mapping preserved"
+                    if decision.mode is ControlMode.ACTIVE
+                    else "XR stream recovered; press Grip to resume"
+                )
+            )
+            self._emit_reason("xr_recovered", decision.mode, recovery_message)
         if not self._apply_arm_and_gripper(decision, robot.pose, now_ns):
             return
+        self._emit_mapping_capture(xr, decision)
+        self._emit_control_diagnostic(robot, xr, decision)
+        self._emit_control_transition(xr, decision)
         if not self._apply_record_command(decision.record_command):
             return
         if self._recorder_is_recording():
@@ -215,6 +275,9 @@ class TeleopSupervisor:
                         measured_gripper_width=self._gripper_width("measured_width"),
                         target_gripper_width=self._gripper_width(
                             "accepted_target_width"
+                        ),
+                        gripper_is_grasped=bool(
+                            getattr(self.gripper, "is_grasped", False)
                         ),
                     )
                 )
@@ -246,7 +309,8 @@ class TeleopSupervisor:
         if self._applied_target is None:
             self._applied_target = np.asarray(measured_pose, dtype=float).copy()
         try:
-            self.gripper.submit(decision.gripper_command)
+            if decision.gripper_target is not None:
+                self.gripper.submit(decision.gripper_target)
         except Exception as exc:
             self._hold("gripper", str(exc))
             return False
@@ -270,6 +334,111 @@ class TeleopSupervisor:
             self._hold("recorder", str(exc))
             return False
         return True
+
+    def _emit_control_diagnostic(
+        self,
+        robot: StateSnapshot,
+        xr: XrSnapshot,
+        decision: ControlDecision,
+    ) -> None:
+        if self.diagnostic_output is None:
+            return
+        self._diagnostic_tick += 1
+        if self._diagnostic_tick % self.diagnostic_period_ticks != 0:
+            return
+        assert self._applied_target is not None
+        target_action = matrix_to_action6(self._applied_target)
+        measured_action = matrix_to_action6(robot.pose)
+        commanded_action = matrix_to_action6(robot.commanded_pose)
+        xr_action = matrix_to_action6(pose7_to_matrix(xr.right_controller_pose))
+        self.diagnostic_output(
+            json.dumps(
+                {
+                    "control_mode": decision.mode.name,
+                    "control_axis": self._control_axis(xr, decision),
+                    "reason": decision.reason,
+                    "controller_active": robot.controller_active,
+                    "grip": xr.grip,
+                    "trigger": xr.trigger,
+                    "a": xr.a,
+                    "xr_source_timestamp_ns": xr.source_timestamp_ns,
+                    "xr_raw_xyz": xr_action[:3].tolist(),
+                    "xr_raw_rotvec": xr_action[3:].tolist(),
+                    "target_xyz": self._applied_target[:3, 3].tolist(),
+                    "target_rotvec": target_action[3:].tolist(),
+                    "measured_xyz": robot.pose[:3, 3].tolist(),
+                    "measured_rotvec": measured_action[3:].tolist(),
+                    "desired_xyz": robot.desired_pose[:3, 3].tolist(),
+                    "generator_xyz": robot.generator_pose[:3, 3].tolist(),
+                    "commanded_xyz": robot.commanded_pose[:3, 3].tolist(),
+                    "commanded_rotvec": commanded_action[3:].tolist(),
+                    "desired_twist": robot.desired_velocity.tolist(),
+                    "commanded_twist": robot.commanded_velocity.tolist(),
+                    "commanded_acceleration": (
+                        robot.commanded_acceleration.tolist()
+                    ),
+                    "control_command_success_rate": (
+                        robot.control_command_success_rate
+                    ),
+                    "dt_sec": robot.dt_sec,
+                },
+                sort_keys=True,
+            )
+        )
+
+    def _emit_mapping_capture(
+        self,
+        xr: XrSnapshot,
+        decision: ControlDecision,
+    ) -> None:
+        if self.diagnostic_output is None or decision.mapping_capture_source is None:
+            return
+        xr_action = matrix_to_action6(pose7_to_matrix(xr.right_controller_pose))
+        self.diagnostic_output(
+            json.dumps(
+                {
+                    "event": "mapping_recaptured",
+                    "source": decision.mapping_capture_source,
+                    "control_mode": decision.mode.name,
+                    "reason": decision.reason,
+                    "xr_source_timestamp_ns": xr.source_timestamp_ns,
+                    "xr_raw_xyz": xr_action[:3].tolist(),
+                    "xr_raw_rotvec": xr_action[3:].tolist(),
+                },
+                sort_keys=True,
+            )
+        )
+
+    def _emit_control_transition(
+        self,
+        xr: XrSnapshot,
+        decision: ControlDecision,
+    ) -> None:
+        axis = self._control_axis(xr, decision)
+        signature = (decision.mode, axis)
+        if signature == self._last_control_signature:
+            return
+        self._last_control_signature = signature
+        if self.diagnostic_output is None:
+            return
+        self.diagnostic_output(
+            json.dumps(
+                {
+                    "event": "control_transition",
+                    "control_mode": decision.mode.name,
+                    "control_axis": axis,
+                    "grip": xr.grip,
+                    "a": xr.a,
+                    "reason": decision.reason,
+                },
+                sort_keys=True,
+            )
+        )
+
+    @staticmethod
+    def _control_axis(xr: XrSnapshot, decision: ControlDecision) -> str:
+        del xr
+        return decision.control_axis
 
     def _recorder_is_recording(self) -> bool:
         external = getattr(self.recorder, "is_recording", None)
@@ -308,9 +477,40 @@ class TeleopSupervisor:
         return None
 
     def _hold(self, source: str, message: str) -> None:
-        self.state_machine.on_stale(message)
+        self.state_machine.on_stale(
+            message,
+            auto_recover=source in {"xr_read", "xr_stale"},
+        )
         self.bridge.hold()
-        self._emit_reason(source, ControlMode.HOLD, message)
+        if source != self._last_hold_source:
+            self._emit_reason(source, ControlMode.HOLD, message)
+        self._last_hold_source = source
+
+    def _hold_xr_stale(self, message: str) -> None:
+        age_reader = getattr(self.xr_reader, "freshness_age_ns", None)
+        age_ns = age_reader() if callable(age_reader) else None
+        if (
+            not self._xr_rebase_required
+            and (age_ns is None or int(age_ns) >= self.xr_rebase_timeout_ns)
+        ):
+            self.state_machine.on_stale(message, auto_recover=True)
+            self._xr_rebase_required = True
+        self.bridge.hold()
+        if self._last_hold_source != "xr_stale":
+            self._emit_reason("xr_stale", ControlMode.HOLD, message)
+        self._last_hold_source = "xr_stale"
+
+    def _xr_stale_message(self, xr: XrSnapshot) -> str:
+        message = "XR snapshot exceeded freshness timeout"
+        age_reader = getattr(self.xr_reader, "freshness_age_ns", None)
+        if callable(age_reader):
+            age_ns = age_reader()
+            if age_ns is not None:
+                message += f"; frame_age_ms={int(age_ns) // 1_000_000}"
+        timeout_ns = getattr(self.xr_reader, "stale_timeout_ns", None)
+        if isinstance(timeout_ns, Integral) and not isinstance(timeout_ns, bool):
+            message += f"; timeout_ms={int(timeout_ns) // 1_000_000}"
+        return message + f"; source_timestamp_ns={xr.source_timestamp_ns}"
 
     def _fault(self, source: str, message: str) -> None:
         self.state_machine.on_fault(message)
@@ -326,7 +526,8 @@ class TeleopSupervisor:
         reason = {"source": source, "mode": mode.name, "message": message}
         self.reasons.append(reason)
         log = _LOGGER.error if mode is ControlMode.FAULT else _LOGGER.warning
-        log(json.dumps(reason, sort_keys=True))
+        line = json.dumps(reason, sort_keys=True)
+        log(colorize_status_line(line, color=sys.stderr.isatty()))
 
 
 __all__ = ["SystemClock", "TeleopSupervisor", "build_frame"]

@@ -13,13 +13,18 @@ import numpy as np
 
 from franka_xr_teleop.config import AppConfig, load_config
 from franka_xr_teleop.franka_bridge import FakeFrankaBridge, FrankaBridgeProtocol
-from franka_xr_teleop.geometry import RelativePoseMapper, matrix_to_pose7
+from franka_xr_teleop.geometry import (
+    RelativePoseMapper,
+    XrPoseStabilizer,
+    matrix_to_pose7,
+)
 from franka_xr_teleop.gripper import GripperWorker
 from franka_xr_teleop.input_events import InputEventDetector
 from franka_xr_teleop.recorder import AsyncEpisodeRecorder, LeRobotBackend
 from franka_xr_teleop.safety import SafetyLimiter
 from franka_xr_teleop.state_machine import TeleopStateMachine
 from franka_xr_teleop.supervisor import SystemClock, TeleopSupervisor
+from franka_xr_teleop.terminal import print_status_line
 from franka_xr_teleop.xr_input import (
     XrReader,
     XrSnapshot,
@@ -85,16 +90,16 @@ def _machine(config: AppConfig) -> TeleopStateMachine:
             control.rotation_scale,
         ),
         limiter=SafetyLimiter(
-            max_translation_velocity=control.max_translation_velocity,
-            max_rotation_velocity=control.max_rotation_velocity,
             activation_envelope_m=control.activation_envelope_m,
             jump_translation_m=control.jump_translation_m,
             jump_rotation_rad=control.jump_rotation_rad,
-            max_translation_acceleration=control.max_translation_acceleration,
-            max_rotation_acceleration=control.max_rotation_acceleration,
-            max_translation_jerk=control.max_translation_jerk,
-            max_rotation_jerk=control.max_rotation_jerk,
         ),
+        stabilizer=XrPoseStabilizer(
+            control.xr_translation_deadband_m,
+            control.xr_rotation_deadband_rad,
+            control.xr_filter_alpha,
+        ),
+        grip_release_threshold=config.xr.grip_off,
     )
 
 
@@ -104,14 +109,14 @@ def require_move_acknowledgement(
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
 ) -> bool:
-    """Start the bridge only after the operator types the literal ``MOVE``."""
+    """Start the bridge only after the operator types the literal ``y``."""
     output_fn(
         "WARNING: --teleop can cause physical robot motion. "
         "Keep the Franka physical stop within reach."
     )
-    acknowledgement = input_fn("Type MOVE to enable robot motion: ")
-    if acknowledgement != "MOVE":
-        output_fn("Motion not enabled; acknowledgement did not match MOVE.")
+    acknowledgement = input_fn("Type y to enable robot motion: ")
+    if acknowledgement != "y":
+        output_fn("Motion not enabled; acknowledgement did not match y.")
         return False
     bridge.start()
     return True
@@ -142,9 +147,35 @@ def enable_motion_after_xr_ready(
     except XrStartupError as exc:
         output_fn(f"XR not ready; motion not enabled: {exc}")
         return False
-    return require_move_acknowledgement(
+    if not require_move_acknowledgement(
         bridge, input_fn=input_fn, output_fn=output_fn
-    )
+    ):
+        return False
+
+    deadline = monotonic() + timeout_s
+    while True:
+        try:
+            state = bridge.get_state()
+        except Exception as exc:
+            bridge.request_stop()
+            output_fn(f"Franka not ready; motion not enabled: {exc}")
+            return False
+        if state.worker_error:
+            bridge.request_stop()
+            output_fn(
+                "Franka not ready; motion not enabled: " + state.worker_error
+            )
+            return False
+        if state.timestamp_ns > 0:
+            return True
+        if monotonic() >= deadline:
+            bridge.request_stop()
+            output_fn(
+                "Franka not ready; motion not enabled: "
+                f"no valid RobotState within {timeout_s:.1f} seconds"
+            )
+            return False
+        sleep(poll_interval_s)
 
 
 def _run_dry_run(config: AppConfig, ticks: int) -> int:
@@ -235,6 +266,7 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
                 max_rotation_velocity=control.max_rotation_velocity,
                 max_rotation_acceleration=control.max_rotation_acceleration,
                 max_rotation_jerk=control.max_rotation_jerk,
+                cartesian_filter_cutoff_hz=control.cartesian_filter_cutoff_hz,
             ),
         )
         if not enable_motion_after_xr_ready(
@@ -247,11 +279,15 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
         gripper = GripperWorker(
             native_gripper,
             max_width=float(gripper_state.max_width),
-            speed=0.05,
-            force=20.0,
-            epsilon_inner=0.005,
-            epsilon_outer=float(gripper_state.max_width),
+            speed=config.gripper.speed_m_s,
             initial_width=float(gripper_state.width),
+            min_width_delta=0.001,
+            force=config.gripper.force_n,
+            epsilon_inner=config.gripper.epsilon_inner_m,
+            epsilon_outer=config.gripper.epsilon_outer_m,
+            nonfatal_command_errors=(
+                _franka_bridge.GripperCommandException,
+            ),
         )
         gripper.start()
         recorder = AsyncEpisodeRecorder(
@@ -269,6 +305,8 @@ def _run_teleop(args: argparse.Namespace, config: AppConfig) -> int:
             clock=SystemClock(),
             task=args.task,
             rate_hz=config.control.rate_hz,
+            diagnostic_output=print_status_line if args.control_diagnostics else None,
+            diagnostic_period_ticks=config.control.rate_hz,
         )
         supervisor.run(max_ticks=args.ticks)
     finally:
@@ -296,6 +334,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--task", default="Franka XR teleoperation")
     parser.add_argument("--repo-id", default="local/franka-xr-teleop")
     parser.add_argument("--dataset-root", type=Path, default=Path("datasets"))
+    parser.add_argument("--control-diagnostics", action="store_true")
     return parser
 
 

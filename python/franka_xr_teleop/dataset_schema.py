@@ -10,6 +10,7 @@ FEATURES = {
         "shape": (7,),
     },
     "diagnostic.robot.gripper_width": {"dtype": "float32", "shape": (1,)},
+    "diagnostic.robot.gripper_is_grasped": {"dtype": "bool", "shape": (1,)},
     "diagnostic.robot.timestamp_ns": {"dtype": "int64", "shape": (1,)},
     "teleop.right_controller_pose": {"dtype": "float32", "shape": (7,)},
     "teleop.trigger": {"dtype": "float32", "shape": (1,)},

@@ -47,6 +47,10 @@ class ControlConfig:
     activation_envelope_m: float = 0.15
     jump_translation_m: float = 0.05
     jump_rotation_rad: float = float(np.deg2rad(20.0))
+    xr_translation_deadband_m: float = 0.002
+    xr_rotation_deadband_rad: float = float(np.deg2rad(1.0))
+    xr_filter_alpha: float = 0.25
+    cartesian_filter_cutoff_hz: float = 10.0
 
     def __post_init__(self) -> None:
         try:
@@ -71,12 +75,24 @@ class ControlConfig:
             ("activation_envelope_m", self.activation_envelope_m),
             ("jump_translation_m", self.jump_translation_m),
             ("jump_rotation_rad", self.jump_rotation_rad),
+            ("xr_translation_deadband_m", self.xr_translation_deadband_m),
+            ("xr_rotation_deadband_rad", self.xr_rotation_deadband_rad),
+            ("cartesian_filter_cutoff_hz", self.cartesian_filter_cutoff_hz),
         )
         for name, value in numeric_fields:
             field_name = f"control.{name}"
             _require_number(field_name, value)
             if not np.isfinite(value) or value <= 0:
                 raise ConfigError(f"{field_name} must be a finite positive number")
+
+        if self.cartesian_filter_cutoff_hz > 1000.0:
+            raise ConfigError(
+                "control.cartesian_filter_cutoff_hz must not exceed 1000 Hz"
+            )
+
+        _require_number("control.xr_filter_alpha", self.xr_filter_alpha)
+        if not np.isfinite(self.xr_filter_alpha) or not 0.0 < self.xr_filter_alpha <= 1.0:
+            raise ConfigError("control.xr_filter_alpha must be within (0, 1]")
 
         try:
             axis_map = np.asarray(self.xr_to_robot, dtype=float)
@@ -109,6 +125,26 @@ class XrConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class GripperConfig:
+    force_n: float = 10.0
+    speed_m_s: float = 0.05
+    epsilon_inner_m: float = 0.005
+    epsilon_outer_m: float = 0.005
+
+    def validate(self) -> None:
+        for name, value in (
+            ("force_n", self.force_n),
+            ("speed_m_s", self.speed_m_s),
+            ("epsilon_inner_m", self.epsilon_inner_m),
+            ("epsilon_outer_m", self.epsilon_outer_m),
+        ):
+            field_name = f"gripper.{name}"
+            _require_number(field_name, value)
+            if not np.isfinite(value) or value <= 0:
+                raise ConfigError(f"{field_name} must be a finite positive number")
+
+
+@dataclass(frozen=True, slots=True)
 class DatasetConfig:
     lerobot_version: str = "0.6.0"
 
@@ -120,11 +156,13 @@ class DatasetConfig:
 class AppConfig:
     control: ControlConfig = field(default_factory=ControlConfig)
     xr: XrConfig = field(default_factory=XrConfig)
+    gripper: GripperConfig = field(default_factory=GripperConfig)
     dataset: DatasetConfig = field(default_factory=DatasetConfig)
 
     def validate(self) -> None:
         self.control.validate()
         self.xr.validate()
+        self.gripper.validate()
         self.dataset.validate()
 
 
@@ -163,6 +201,7 @@ def load_config(path: Path) -> AppConfig:
         config = AppConfig(
             control=ControlConfig(**values["control"]),
             xr=XrConfig(**values["xr"]),
+            gripper=GripperConfig(**values["gripper"]),
             dataset=DatasetConfig(**values["dataset"]),
         )
     except (KeyError, TypeError) as exc:

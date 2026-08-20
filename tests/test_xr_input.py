@@ -270,6 +270,22 @@ def test_stale_detection_uses_configured_host_monotonic_deadline():
     assert reader.is_stale()
 
 
+def test_reader_exposes_source_frame_age_for_stale_diagnostics():
+    now = 1_000_000_000
+    reader = XrReader(
+        sdk=FakeXrSdk.with_frames([frame(timestamp=99_000_000_000)]),
+        config=XrConfig(snapshot_retries=1, stale_timeout_ms=100),
+        monotonic_ns=lambda: now,
+    )
+
+    assert reader.freshness_age_ns() is None
+    reader.read()
+    now += 250_000_000
+
+    assert reader.freshness_age_ns() == 250_000_000
+    assert reader.stale_timeout_ns == 100_000_000
+
+
 def test_lazy_sdk_adapter_imports_only_on_first_use(monkeypatch):
     imported: list[str] = []
     fake_module = FakeXrSdk.with_frames([frame()])

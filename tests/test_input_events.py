@@ -28,7 +28,9 @@ def snapshot(
 
 
 def test_grip_hysteresis_and_abort_priority():
-    detector = InputEventDetector(grip_on=0.90, grip_off=0.80)
+    detector = InputEventDetector(
+        grip_on=0.90, grip_off=0.80, release_debounce_ms=0
+    )
     detector.reset(snapshot(grip=0.0))
     assert detector.update(snapshot(ts=2, grip=0.90)).grip_rising
     assert not detector.update(snapshot(ts=3, grip=0.85)).grip_falling
@@ -112,7 +114,9 @@ def test_first_update_establishes_baseline_without_synthetic_edges():
 
 
 def test_reset_uses_hysteresis_to_establish_grip_latch():
-    detector = InputEventDetector(grip_on=0.9, grip_off=0.8)
+    detector = InputEventDetector(
+        grip_on=0.9, grip_off=0.8, release_debounce_ms=0
+    )
     detector.reset(snapshot(grip=0.85))
 
     assert not detector.update(snapshot(ts=2, grip=0.81)).grip_falling
@@ -126,3 +130,69 @@ def test_reset_uses_hysteresis_to_establish_grip_latch():
 def test_invalid_hysteresis_thresholds_are_rejected(grip_on, grip_off):
     with pytest.raises(ValueError):
         InputEventDetector(grip_on=grip_on, grip_off=grip_off)
+
+
+def test_short_partial_grip_dropout_does_not_interrupt_active_clutch():
+    detector = InputEventDetector(
+        grip_on=0.9, grip_off=0.8, release_debounce_ms=100
+    )
+    detector.reset(snapshot(ts=1, grip=1.0))
+
+    first_low = snapshot(ts=2, grip=0.5)
+    first_low = XrSnapshot(
+        source_timestamp_ns=first_low.source_timestamp_ns,
+        host_received_monotonic_ns=100_000_000,
+        right_controller_pose=first_low.right_controller_pose,
+        trigger=first_low.trigger,
+        grip=first_low.grip,
+        a=first_low.a,
+        b=first_low.b,
+        right_axis_click=first_low.right_axis_click,
+    )
+    recovered = snapshot(ts=3, grip=1.0)
+    recovered = XrSnapshot(
+        source_timestamp_ns=recovered.source_timestamp_ns,
+        host_received_monotonic_ns=150_000_000,
+        right_controller_pose=recovered.right_controller_pose,
+        trigger=recovered.trigger,
+        grip=recovered.grip,
+        a=recovered.a,
+        b=recovered.b,
+        right_axis_click=recovered.right_axis_click,
+    )
+
+    assert not detector.update(first_low).grip_falling
+    assert not detector.update(recovered).grip_falling
+
+
+def test_sustained_partial_release_and_zero_release_are_detected():
+    detector = InputEventDetector(
+        grip_on=0.9, grip_off=0.8, release_debounce_ms=100
+    )
+    detector.reset(snapshot(ts=1, grip=1.0))
+
+    def at(ts: int, grip: float, host_ns: int) -> XrSnapshot:
+        value = snapshot(ts=ts, grip=grip)
+        return XrSnapshot(
+            source_timestamp_ns=value.source_timestamp_ns,
+            host_received_monotonic_ns=host_ns,
+            right_controller_pose=value.right_controller_pose,
+            trigger=value.trigger,
+            grip=value.grip,
+            a=value.a,
+            b=value.b,
+            right_axis_click=value.right_axis_click,
+        )
+
+    assert not detector.update(at(2, 0.5, 100_000_000)).grip_falling
+    assert not detector.update(at(3, 0.5, 150_000_000)).grip_falling
+    assert detector.update(at(4, 0.5, 200_000_000)).grip_falling
+
+    detector.reset(at(5, 1.0, 250_000_000))
+    assert detector.update(at(6, 0.0, 251_000_000)).grip_falling
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, True])
+def test_invalid_release_debounce_is_rejected(value):
+    with pytest.raises(ValueError, match="release_debounce_ms"):
+        InputEventDetector(release_debounce_ms=value)

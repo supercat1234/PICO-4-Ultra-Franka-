@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from scripts import check_xr
+from scripts.diagnose_xr_stream import StreamStats
 from scripts.check_franka_state import run_check as run_franka_check
 from scripts.check_environment import TELEOP_PREFIX, build_report, known_paths
 from scripts.check_xr import run_check as run_xr_check
@@ -120,6 +122,57 @@ def test_xr_check_rejects_backward_timestamp_and_still_closes():
         run_xr_check(sdk=sdk, frame_count=2, output=lambda line: None)
 
     assert sdk.close_calls == 1
+
+
+def test_xr_check_spaces_printed_snapshots():
+    sdk = AdvancingXrSdk(range(1, 4))
+    now = 0.0
+    sleeps: list[float] = []
+
+    def monotonic() -> float:
+        return now
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    run_xr_check(
+        sdk=sdk,
+        frame_count=3,
+        output=lambda line: None,
+        output_interval_s=0.2,
+        monotonic=monotonic,
+        sleep=sleep,
+    )
+
+    assert sleeps == pytest.approx([0.2, 0.2])
+
+
+def test_xr_check_cli_defaults_to_30_seconds_at_5_hz(monkeypatch):
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(check_xr, "run_check", lambda **kwargs: calls.append(kwargs))
+
+    assert check_xr.main([]) == 0
+    assert calls == [{"frame_count": 150, "output_interval_s": 0.2}]
+
+
+def test_xr_stream_stats_distinguish_pose_updates_from_timestamp_updates():
+    stats = StreamStats()
+    pose_0 = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+    pose_1 = (0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+    stats.observe(host_ns=0, source_timestamp_ns=10, pose=pose_0)
+    stats.observe(host_ns=10_000_000, source_timestamp_ns=10, pose=pose_1)
+    stats.observe(host_ns=20_000_000, source_timestamp_ns=11, pose=pose_1)
+
+    report = stats.report(host_ns=30_000_000)
+    assert report["samples"] == 3
+    assert report["source_updates"] == 2
+    assert report["pose_updates"] == 2
+    assert report["pose_updates_same_timestamp"] == 1
+    assert report["source_age_ms"] == pytest.approx(10.0)
+    assert report["max_source_gap_ms"] == pytest.approx(20.0)
 
 
 def test_franka_check_calls_only_read_once_entrypoint():

@@ -21,15 +21,62 @@ struct ControllerOptions {
   double max_rotation_velocity{0.3};
   double max_rotation_acceleration{1.0};
   double max_rotation_jerk{5.0};
+  double cartesian_filter_cutoff_hz{10.0};
 };
+
+struct CartesianGeneratorState {
+  PoseMatrix pose{identityPose()};
+  std::array<double, 6> twist{};
+  std::array<double, 6> acceleration{};
+};
+
+CartesianGeneratorState advanceCartesianPose(
+    const ControllerOptions& options,
+    const PoseMatrix& target_pose,
+    const CartesianGeneratorState& previous,
+    double dt_sec);
+
+class CartesianPoseGenerator {
+ public:
+  explicit CartesianPoseGenerator(ControllerOptions options);
+
+  void initialize(const PoseMatrix& pose,
+                  const std::array<double, 6>& twist,
+                  const std::array<double, 6>& acceleration) noexcept;
+  const CartesianGeneratorState& advance(const PoseMatrix& target_pose,
+                                         double dt_sec);
+  void beginStop();
+  const CartesianGeneratorState& advanceStop(double dt_sec);
+  bool stopping() const noexcept;
+  void hold(const PoseMatrix& applied_pose) noexcept;
+  const CartesianGeneratorState& state() const noexcept;
+
+ private:
+  ControllerOptions options_;
+  CartesianGeneratorState state_;
+  PoseMatrix stop_pose_{identityPose()};
+  bool initialized_{false};
+  bool stopping_{false};
+};
+
+bool holdTwistExceeded(const std::array<double, 6>& commanded_twist) noexcept;
 
 struct StateSnapshot {
   PoseMatrix pose{identityPose()};
+  PoseMatrix desired_pose{identityPose()};
+  PoseMatrix commanded_pose{identityPose()};
+  PoseMatrix generator_pose{identityPose()};
+  std::array<double, 6> desired_velocity{};
+  std::array<double, 6> commanded_velocity{};
+  std::array<double, 6> commanded_acceleration{};
   std::array<double, 7> q{};
   std::array<double, 7> dq{};
   std::array<double, 6> wrench{};
   std::uint64_t timestamp_ns{0};
+  double control_command_success_rate{0.0};
+  double dt_sec{0.0};
   bool watchdog_expired{false};
+  bool controller_active{false};
   std::string worker_error;
 };
 

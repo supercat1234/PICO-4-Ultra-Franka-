@@ -175,6 +175,10 @@ class XrReader:
         self._stale_timeout_ns = int(xr_config.stale_timeout_ms) * 1_000_000
         self.last_good: XrSnapshot | None = None
 
+    @property
+    def stale_timeout_ns(self) -> int:
+        return self._stale_timeout_ns
+
     def read(self) -> XrSnapshot:
         last_error: Exception | None = None
         for _ in range(self._retries):
@@ -224,11 +228,15 @@ class XrReader:
             raise ValueError("monotonic_ns must return an integer")
         return int(value)
 
-    def is_stale(self) -> bool:
+    def freshness_age_ns(self) -> int | None:
         if self.last_good is None:
-            return True
+            return None
         age_ns = self._host_time() - self.last_good.host_received_monotonic_ns
-        return age_ns >= self._stale_timeout_ns
+        return max(0, age_ns)
+
+    def is_stale(self) -> bool:
+        age_ns = self.freshness_age_ns()
+        return age_ns is None or age_ns >= self._stale_timeout_ns
 
 
 def wait_for_xr_ready(

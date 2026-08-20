@@ -28,3 +28,12 @@ target_compile_options(test_loop_core PRIVATE -UNDEBUG)
 
 enable_testing()
 add_test(NAME loop_core COMMAND test_loop_core)
+
+add_executable(test_franka_command
+  cpp/tests/test_franka_command.cpp
+  cpp/src/franka_bridge.cpp
+  cpp/src/loop_core.cpp)
+target_include_directories(test_franka_command PRIVATE cpp/include)
+target_link_libraries(test_franka_command PRIVATE Franka::Franka Threads::Threads)
+target_compile_options(test_franka_command PRIVATE -UNDEBUG)
+add_test(NAME franka_command COMMAND test_franka_command)

@@ -21,17 +21,13 @@ class RecordCommand(Enum):
     ABORT = "abort"
 
 
-class GripperCommand(Enum):
-    NONE = "none"
-    OPEN = "open"
-    GRASP = "grasp"
-
-
 @dataclass(frozen=True, slots=True)
 class ControlDecision:
     mode: ControlMode
     arm_target: np.ndarray | None
     bridge_hold: bool
-    gripper_command: GripperCommand
+    gripper_target: float | None
     record_command: RecordCommand
     reason: str | None = None
+    control_axis: str = "hold"
+    mapping_capture_source: str | None = None

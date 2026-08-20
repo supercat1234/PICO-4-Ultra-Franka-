@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Read and print 100 advancing XR snapshots without issuing commands."""
+"""Read and print advancing XR snapshots without issuing commands."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import time
 from collections.abc import Callable
@@ -22,6 +23,7 @@ def run_check(
     output: Callable[[str], object] = print,
     timeout_s: float = 5.0,
     poll_interval_s: float = 0.01,
+    output_interval_s: float = 0.0,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
@@ -76,9 +78,30 @@ def run_check(
                 )
             )
             deadline = monotonic() + timeout_s
+            if frame_index < frame_count and output_interval_s > 0.0:
+                sleep(output_interval_s)
     finally:
         owner.close()
 
 
+def _positive_float(value: str) -> float:
+    parsed = float(value)
+    if parsed <= 0.0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return parsed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--duration-s", type=_positive_float, default=30.0)
+    parser.add_argument("--print-rate-hz", type=_positive_float, default=5.0)
+    args = parser.parse_args(argv)
+    run_check(
+        frame_count=max(1, round(args.duration_s * args.print_rate_hz)),
+        output_interval_s=1.0 / args.print_rate_hz,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    run_check()
+    raise SystemExit(main())

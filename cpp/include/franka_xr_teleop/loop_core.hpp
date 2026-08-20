@@ -39,18 +39,20 @@ class LoopCore {
   explicit LoopCore(std::chrono::nanoseconds watchdog_timeout) noexcept;
 
   void initialize(const PoseMatrix& pose) noexcept;
-  bool accept(const TargetSnapshot& target) noexcept;
-  void hold() noexcept;
+  bool accept(const TargetSnapshot& target,
+              const PoseMatrix& current_commanded_pose) noexcept;
+  void hold(const PoseMatrix& current_commanded_pose) noexcept;
   bool watchdogExpired(std::uint64_t now_ns) const noexcept;
   bool active() const noexcept;
   const PoseMatrix& target() const noexcept;
-  const PoseMatrix& desiredPose(const PoseMatrix& hold_pose) const noexcept;
+  const PoseMatrix& desiredPose() const noexcept;
 
  private:
   std::uint64_t watchdog_timeout_ns_;
   std::uint64_t heartbeat_ns_{0};
   std::uint64_t sequence_{0};
   PoseMatrix target_{identityPose()};
+  PoseMatrix hold_pose_{identityPose()};
   bool active_{false};
 };
 

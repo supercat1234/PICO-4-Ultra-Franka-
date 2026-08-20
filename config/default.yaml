@@ -6,21 +6,40 @@ control:
     - [0, 1, 0]
   position_scale: 0.5
   rotation_scale: 0.5
-  max_translation_velocity: 0.05
-  max_rotation_velocity: 0.3
-  max_translation_acceleration: 0.2
+  max_translation_velocity: 0.5
+  max_rotation_velocity: 0.4
+  max_translation_acceleration: 0.5
   max_rotation_acceleration: 1.0
   max_translation_jerk: 1.0
   max_rotation_jerk: 5.0
-  activation_envelope_m: 0.15
+  activation_envelope_m: 0.1
   jump_translation_m: 0.05
   jump_rotation_rad: 0.3490658503988659
+  xr_translation_deadband_m: 0.002
+  xr_rotation_deadband_rad: 0.017453292519943295
+  xr_filter_alpha: 0.25
+  cartesian_filter_cutoff_hz: 10.0
 
 xr:
+  # 每次读取一帧完整 XR 快照时，数据发生并发更新后的最大重试次数。
   snapshot_retries: 3
+  # XR 来源时间戳超过该时长未更新即判定断流，单位 ms；断流后机械臂进入 HOLD。
   stale_timeout_ms: 100
+  # 右手柄侧面 Grip（中指握把）达到该值时使能机械臂遥操作；不控制夹爪。
   grip_on: 0.90
+  # Grip 降到该值时退出机械臂遥操作并进入 HOLD；与 grip_on 构成迟滞，防止抖动。
   grip_off: 0.80
+
+gripper:
+  # 食指 Trigger 控制夹爪：当前固定以 0.5 为二值阈值，低于阈值张开，达到阈值闭合抓取。
+  # grasp 命令施加的抓取力，单位 N；默认 10 N，可根据物体承受能力调整。
+  force_n: 10.0
+  # 夹爪张开、闭合及抓取时的指间宽度变化速度，单位 m/s；不是机械臂末端速度。
+  speed_m_s: 0.05
+  # grasp 成功判定的向内宽度容差，单位 m：实测宽度可比命令宽度小这么多。
+  epsilon_inner_m: 0.005
+  # grasp 成功判定的向外宽度容差，单位 m：实测宽度可比命令宽度大这么多。
+  epsilon_outer_m: 0.005
 
 dataset:
   lerobot_version: "0.6.0"

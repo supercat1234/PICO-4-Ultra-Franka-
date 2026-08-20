@@ -4,6 +4,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <franka/exception.h>
+
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
@@ -67,6 +69,9 @@ PYBIND11_MODULE(_franka_bridge, module) {
   using franka_xr_teleop::GripperSnapshot;
   using franka_xr_teleop::StateSnapshot;
 
+  py::register_exception<franka::CommandException>(
+      module, "GripperCommandException", PyExc_RuntimeError);
+
   py::class_<ControllerOptions>(module, "ControllerOptions")
       .def(py::init([](std::uint64_t watchdog_ms,
                        bool realtime,
@@ -75,7 +80,8 @@ PYBIND11_MODULE(_franka_bridge, module) {
                        double max_translation_jerk,
                        double max_rotation_velocity,
                        double max_rotation_acceleration,
-                       double max_rotation_jerk) {
+                       double max_rotation_jerk,
+                       double cartesian_filter_cutoff_hz) {
              return ControllerOptions{watchdog_ms,
                                       realtime,
                                       max_translation_velocity,
@@ -83,7 +89,8 @@ PYBIND11_MODULE(_franka_bridge, module) {
                                       max_translation_jerk,
                                       max_rotation_velocity,
                                       max_rotation_acceleration,
-                                      max_rotation_jerk};
+                                      max_rotation_jerk,
+                                      cartesian_filter_cutoff_hz};
            }),
            py::arg("watchdog_ms") = 100,
            py::arg("realtime") = true,
@@ -92,7 +99,8 @@ PYBIND11_MODULE(_franka_bridge, module) {
            py::arg("max_translation_jerk") = 1.0,
            py::arg("max_rotation_velocity") = 0.3,
            py::arg("max_rotation_acceleration") = 1.0,
-           py::arg("max_rotation_jerk") = 5.0)
+           py::arg("max_rotation_jerk") = 5.0,
+           py::arg("cartesian_filter_cutoff_hz") = 10.0)
       .def_readwrite("watchdog_ms", &ControllerOptions::watchdog_ms)
       .def_readwrite("realtime", &ControllerOptions::realtime)
       .def_readwrite("max_translation_velocity",
@@ -103,11 +111,31 @@ PYBIND11_MODULE(_franka_bridge, module) {
       .def_readwrite("max_rotation_velocity", &ControllerOptions::max_rotation_velocity)
       .def_readwrite("max_rotation_acceleration",
                      &ControllerOptions::max_rotation_acceleration)
-      .def_readwrite("max_rotation_jerk", &ControllerOptions::max_rotation_jerk);
+      .def_readwrite("max_rotation_jerk", &ControllerOptions::max_rotation_jerk)
+      .def_readwrite("cartesian_filter_cutoff_hz",
+                     &ControllerOptions::cartesian_filter_cutoff_hz);
 
   py::class_<StateSnapshot>(module, "StateSnapshot")
       .def_property_readonly("pose", [](const StateSnapshot& state) {
         return poseToNumpy(state.pose);
+      })
+      .def_property_readonly("desired_pose", [](const StateSnapshot& state) {
+        return poseToNumpy(state.desired_pose);
+      })
+      .def_property_readonly("commanded_pose", [](const StateSnapshot& state) {
+        return poseToNumpy(state.commanded_pose);
+      })
+      .def_property_readonly("generator_pose", [](const StateSnapshot& state) {
+        return poseToNumpy(state.generator_pose);
+      })
+      .def_property_readonly("desired_velocity", [](const StateSnapshot& state) {
+        return arrayToNumpy(state.desired_velocity);
+      })
+      .def_property_readonly("commanded_velocity", [](const StateSnapshot& state) {
+        return arrayToNumpy(state.commanded_velocity);
+      })
+      .def_property_readonly("commanded_acceleration", [](const StateSnapshot& state) {
+        return arrayToNumpy(state.commanded_acceleration);
       })
       .def_property_readonly("q", [](const StateSnapshot& state) {
         return arrayToNumpy(state.q);
@@ -119,7 +147,11 @@ PYBIND11_MODULE(_franka_bridge, module) {
         return arrayToNumpy(state.wrench);
       })
       .def_readonly("timestamp_ns", &StateSnapshot::timestamp_ns)
+      .def_readonly("control_command_success_rate",
+                    &StateSnapshot::control_command_success_rate)
+      .def_readonly("dt_sec", &StateSnapshot::dt_sec)
       .def_readonly("watchdog_expired", &StateSnapshot::watchdog_expired)
+      .def_readonly("controller_active", &StateSnapshot::controller_active)
       .def_readonly("worker_error", &StateSnapshot::worker_error);
 
   py::class_<CartesianPoseJointImpedance>(module, "CartesianPoseJointImpedance")
