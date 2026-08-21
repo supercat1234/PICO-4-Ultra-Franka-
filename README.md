@@ -59,7 +59,7 @@ scripts/run_in_teleop_env.sh \
   --config config/first-motion.yaml
 ```
 
-启动时完全松开右 Grip。程序确认 XR 和 Franka 状态有效后，输入小写 `y` 使能运动。不指定 `--ticks` 时会持续运行，按 `Ctrl-C` 平滑停止并退出。
+启动时完全松开右 Grip。程序确认 XR 和 Franka 状态有效后，直接按 `Enter` 使能运动。不指定 `--ticks` 时会持续运行，按 `Ctrl-C` 平滑停止并退出。
 
 需要显示详细控制状态并保存日志时，在命令末尾增加：
 

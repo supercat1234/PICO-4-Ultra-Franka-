@@ -89,14 +89,14 @@ def require_move_acknowledgement(
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
 ) -> bool:
-    """Start the bridge only after the operator types the literal ``y``."""
+    """Start the bridge after the operator presses Enter."""
     output_fn(
         "WARNING: --teleop can cause physical robot motion. "
         "Keep the Franka physical stop within reach."
     )
-    acknowledgement = input_fn("Type y to enable robot motion: ")
-    if acknowledgement != "y":
-        output_fn("Motion not enabled; acknowledgement did not match y.")
+    acknowledgement = input_fn("Press Enter to enable robot motion: ")
+    if acknowledgement != "":
+        output_fn("Motion not enabled; press Enter without typing any text.")
         return False
     bridge.start()
     return True

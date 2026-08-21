@@ -545,18 +545,18 @@ def test_sustained_xr_stale_recaptures_mapping_on_recovery():
     assert bridge.targets[-1][1, 3] == pytest.approx(0.0)
 
 
-def test_teleop_requires_lowercase_y_before_starting_bridge():
+def test_teleop_requires_empty_enter_before_starting_bridge():
     bridge = FakeFrankaBridge(initial_pose=np.eye(4))
     output: list[str] = []
 
     assert not require_move_acknowledgement(
-        bridge, input_fn=lambda _: "MOVE", output_fn=output.append
+        bridge, input_fn=lambda _: "y", output_fn=output.append
     )
     assert not bridge.started
     assert any("motion" in line.lower() for line in output)
 
     assert require_move_acknowledgement(
-        bridge, input_fn=lambda _: "y", output_fn=output.append
+        bridge, input_fn=lambda _: "", output_fn=output.append
     )
     assert bridge.started
 
@@ -597,14 +597,14 @@ def test_xr_readiness_failure_does_not_start_bridge():
     assert any("XR not ready" in line for line in output)
 
 
-def test_released_xr_then_y_starts_bridge():
+def test_released_xr_then_enter_starts_bridge():
     bridge = FakeFrankaBridge(initial_pose=np.eye(4))
 
     enabled = enable_motion_after_xr_ready(
         ReplayXrReader([snapshot(1, grip=0.0)]),
         bridge,
         grip_off=0.8,
-        input_fn=lambda _: "y",
+        input_fn=lambda _: "",
         output_fn=lambda _: None,
     )
 
@@ -639,7 +639,7 @@ def test_franka_readiness_failure_stops_started_bridge():
         poll_interval_s=0.01,
         monotonic=clock.monotonic,
         sleep=clock.sleep,
-        input_fn=lambda _: "y",
+        input_fn=lambda _: "",
         output_fn=output.append,
     )
 

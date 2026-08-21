@@ -1,5 +1,6 @@
 control:
-  rate_hz: 30
+  # Python XR 读取与遥操作状态机频率；PICO 数据到达后最多约 12.5 ms 被消费。
+  rate_hz: 80
   xr_to_robot:
     - [0, 0, 1]
     - [1, 0, 0]
@@ -8,12 +9,12 @@ control:
   rotation_scale: 0.8
   max_translation_velocity: 0.8
   max_rotation_velocity: 0.6
-  max_translation_acceleration: 1.5
+  max_translation_acceleration: 1.0
   max_rotation_acceleration: 1.5
   max_translation_jerk: 1.0
   max_rotation_jerk: 5.0
   # 二阶轨迹跟随器自然频率，单位 1/s；2.0 保持原控制响应，实机可逐级试2.5\3.0。
-  trajectory_natural_frequency: 2.5
+  trajectory_natural_frequency: 2.0
   activation_envelope_m: 0.3
   jump_translation_m: 0.10
   jump_rotation_rad: 0.3490658503988659
@@ -35,7 +36,7 @@ xr:
 gripper:
   # 食指 Trigger 控制夹爪：当前固定以 0.5 为二值阈值，低于阈值张开，达到阈值闭合抓取。
   # grasp 命令施加的抓取力，单位 N；默认 10 N，可根据物体承受能力调整。
-  force_n: 10.0
+  force_n: 20.0
   # 夹爪张开、闭合及抓取时的指间宽度变化速度，单位 m/s；不是机械臂末端速度。
   speed_m_s: 0.05
   # grasp 成功判定的向内宽度容差，单位 m：实测宽度可比命令宽度小这么多。
