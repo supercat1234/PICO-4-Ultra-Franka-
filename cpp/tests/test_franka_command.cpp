@@ -161,5 +161,18 @@ int main() {
   assert(previous_stopping_z < -0.005);
   assert(norm3(stopping_generator.state().twist, 0) == 0.0);
   assert(norm3(stopping_generator.state().acceleration, 0) == 0.0);
+
+  CartesianPoseGenerator resumable_generator(options);
+  resumable_generator.initialize(identityPose(), moving_twist, {});
+  resumable_generator.beginStop();
+  resumable_generator.advanceStop(0.001);
+  const CartesianGeneratorState before_resume = resumable_generator.state();
+  resumable_generator.resume();
+  assert(!resumable_generator.stopping());
+  const auto& resumed_state =
+      resumable_generator.advance(before_resume.pose, 0.001);
+  assert(deltaNorm3(resumed_state.acceleration,
+                    before_resume.acceleration,
+                    0) <= options.max_translation_jerk * 0.001 + 1e-12);
   return 0;
 }

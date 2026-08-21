@@ -48,6 +48,7 @@ class CartesianPoseGenerator {
                                          double dt_sec);
   void beginStop();
   const CartesianGeneratorState& advanceStop(double dt_sec);
+  void resume() noexcept;
   bool stopping() const noexcept;
   void hold(const PoseMatrix& applied_pose) noexcept;
   const CartesianGeneratorState& state() const noexcept;
@@ -55,7 +56,6 @@ class CartesianPoseGenerator {
  private:
   ControllerOptions options_;
   CartesianGeneratorState state_;
-  PoseMatrix stop_pose_{identityPose()};
   bool initialized_{false};
   bool stopping_{false};
 };

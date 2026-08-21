@@ -55,7 +55,7 @@ class GripperProtocol(Protocol):
 
 
 class TeleopSupervisor:
-    """Run the deterministic 30 Hz supervisor without owning hardware lifecycle."""
+    """Run the fixed-rate supervisor without owning hardware lifecycle."""
 
     def __init__(
         self,
@@ -69,14 +69,11 @@ class TeleopSupervisor:
         rate_hz: int = 30,
         diagnostic_output: Callable[[str], object] | None = None,
         diagnostic_period_ticks: int = 30,
-        xr_rebase_timeout_ns: int = 1_000_000_000,
     ) -> None:
         if type(rate_hz) is not int or rate_hz <= 0:
             raise ValueError("rate_hz must be a positive integer")
         if type(diagnostic_period_ticks) is not int or diagnostic_period_ticks <= 0:
             raise ValueError("diagnostic_period_ticks must be a positive integer")
-        if type(xr_rebase_timeout_ns) is not int or xr_rebase_timeout_ns <= 0:
-            raise ValueError("xr_rebase_timeout_ns must be a positive integer")
         self.xr_reader = xr_reader
         self.event_detector = event_detector
         self.state_machine = state_machine
@@ -86,7 +83,6 @@ class TeleopSupervisor:
         self.period_ns = 1_000_000_000 // rate_hz
         self.diagnostic_output = diagnostic_output
         self.diagnostic_period_ticks = diagnostic_period_ticks
-        self.xr_rebase_timeout_ns = xr_rebase_timeout_ns
         self._diagnostic_tick = 0
         self.reasons: list[dict[str, str]] = []
         self._applied_target: np.ndarray | None = None
@@ -166,9 +162,7 @@ class TeleopSupervisor:
                 "automatically recaptured"
                 if decision.mapping_capture_source == "xr_recovery"
                 else (
-                    "XR stream recovered; active mapping preserved"
-                    if decision.mode is ControlMode.ACTIVE
-                    else "XR stream recovered; press Grip to resume"
+                    "XR stream recovered; press Grip to resume"
                 )
             )
             self._emit_reason("xr_recovered", decision.mode, recovery_message)
@@ -349,12 +343,7 @@ class TeleopSupervisor:
         self._last_hold_source = source
 
     def _hold_xr_stale(self, message: str) -> None:
-        age_reader = getattr(self.xr_reader, "freshness_age_ns", None)
-        age_ns = age_reader() if callable(age_reader) else None
-        if (
-            not self._xr_rebase_required
-            and (age_ns is None or int(age_ns) >= self.xr_rebase_timeout_ns)
-        ):
+        if not self._xr_rebase_required:
             self.state_machine.on_stale(message, auto_recover=True)
             self._xr_rebase_required = True
         self.bridge.hold()

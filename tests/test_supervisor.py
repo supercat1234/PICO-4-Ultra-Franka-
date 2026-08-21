@@ -452,7 +452,7 @@ def test_repeated_xr_stale_is_reported_once_and_recovery_is_explicit():
     assert "source_timestamp_ns=10" in supervisor.reasons[0]["message"]
 
 
-def test_brief_xr_stale_holds_arm_but_preserves_active_mapping():
+def test_brief_xr_stale_discards_gap_motion_and_recaptures_mapping():
     class BriefStaleReader(ReplayXrReader):
         def __init__(self) -> None:
             super().__init__(
@@ -495,7 +495,9 @@ def test_brief_xr_stale_holds_arm_but_preserves_active_mapping():
 
     assert bridge.hold_calls >= 1
     assert supervisor.state_machine.mode is ControlMode.ACTIVE
-    assert bridge.targets[-1][1, 3] == pytest.approx(-0.05)
+    assert bridge.targets[-1][1, 3] == pytest.approx(0.0)
+    assert supervisor.reasons[-1]["source"] == "xr_recovered"
+    assert "automatically recaptured" in supervisor.reasons[-1]["message"]
 
 
 def test_sustained_xr_stale_recaptures_mapping_on_recovery():

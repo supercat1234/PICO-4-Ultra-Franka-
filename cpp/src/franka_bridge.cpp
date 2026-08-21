@@ -222,21 +222,6 @@ void CartesianPoseGenerator::beginStop() {
   if (stopping_) {
     return;
   }
-  Eigen::Affine3d stop(Eigen::Matrix4d::Map(state_.pose.data()));
-  const Eigen::Map<const Eigen::Vector3d> linear_velocity(state_.twist.data());
-  const Eigen::Map<const Eigen::Vector3d> angular_velocity(
-      state_.twist.data() + 3);
-  stop.translation() +=
-      linear_velocity / options_.trajectory_natural_frequency;
-  const double angular_speed = angular_velocity.norm();
-  if (angular_speed > 0.0) {
-    stop.linear() =
-        Eigen::AngleAxisd(angular_speed / options_.trajectory_natural_frequency,
-                          angular_velocity.normalized())
-            .toRotationMatrix() *
-        stop.rotation();
-  }
-  Eigen::Map<Eigen::Matrix4d>(stop_pose_.data()) = stop.matrix();
   stopping_ = true;
 }
 
@@ -245,7 +230,10 @@ const CartesianGeneratorState& CartesianPoseGenerator::advanceStop(
   if (!stopping_) {
     return state_;
   }
-  state_ = advanceCartesianPose(options_, stop_pose_, state_, dt_sec);
+  // Use the pose from this cycle as the target. The position error is therefore
+  // zero and the second-order generator only damps the existing twist instead
+  // of chasing a predicted stopping point in front of the robot.
+  state_ = advanceCartesianPose(options_, state_.pose, state_, dt_sec);
   const Eigen::Map<const Eigen::Vector3d> linear_velocity(state_.twist.data());
   const Eigen::Map<const Eigen::Vector3d> angular_velocity(
       state_.twist.data() + 3);
@@ -257,14 +245,14 @@ const CartesianGeneratorState& CartesianPoseGenerator::advanceStop(
       angular_velocity.norm() <= kGeneratorRotationStopVelocity &&
       linear_acceleration.norm() <= kGeneratorTranslationStopAcceleration &&
       angular_acceleration.norm() <= kGeneratorRotationStopAcceleration) {
-    // Keep the pose from this cycle. Snapping to stop_pose_ would introduce a
-    // final position step even though the internal velocity is nearly zero.
     state_.twist = {};
     state_.acceleration = {};
     stopping_ = false;
   }
   return state_;
 }
+
+void CartesianPoseGenerator::resume() noexcept { stopping_ = false; }
 
 bool CartesianPoseGenerator::stopping() const noexcept { return stopping_; }
 
@@ -373,8 +361,16 @@ void CartesianPoseJointImpedance::run() noexcept {
         initialized = true;
       }
 
+      const bool stop_requested =
+          stop_requested_.load(std::memory_order_acquire);
       bool entered_hold = false;
       if (const auto command = mailbox_.tryRead(); command.has_value()) {
+        if (generator.stopping() && command->active && !stop_requested) {
+          // Recovery publishes a target recaptured from the current measured
+          // pose. Resume without clearing velocity or acceleration so the
+          // command remains continuous and no post-recovery input is queued.
+          generator.resume();
+        }
         if (!(generator.stopping() && command->active)) {
           const bool was_active = core.active();
           if (core.accept(*command, last_applied)) {
@@ -391,8 +387,6 @@ void CartesianPoseJointImpedance::run() noexcept {
         watchdog_expired = true;
       }
 
-      const bool stop_requested =
-          stop_requested_.load(std::memory_order_acquire);
       if (stop_requested && core.active()) {
         core.hold(last_applied);
         entered_hold = true;

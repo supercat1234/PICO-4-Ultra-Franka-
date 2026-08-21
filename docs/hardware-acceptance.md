@@ -10,11 +10,11 @@
 | 带物遥操作 | 抓住物体后继续验证末端平移和旋转；物体脱落只出现黄色 `gripper_warning`，机械臂不得进入 HOLD | 待验收 |
 | 六轴低速运动 | 无障碍空间内验证 ±X/±Y/±Z 与三个旋转轴的方向、比例和限速 | 待验收 |
 | Grip HOLD | 运动中松开 Grip，目标立即冻结；重按不跳变 | 待验收 |
-| XR 断流 HOLD | ACTIVE 时断开 PICO/PC Service，100 ms 后不再接受新目标 | 待验收 |
+| XR 断流 HOLD | ACTIVE 时停止 PICO/PC Service 数据，超过 YAML 配置的新鲜度阈值后不再接受新目标 | 待验收 |
 | 物理停止 | 低速运动时操作 Franka user stop/急停，确认硬件独立停止 | 待验收 |
 | 5 分钟遥操作 | 无连接、watchdog、非有限数或控制循环错误 | 待验收 |
 
-每次测试前：清空工作空间，把物理停止装置放在伸手可及处，显式使用 `--config config/first-motion.yaml`。程序必须先报告 XR 有效且 Grip 已松开，之后才出现 `y` 提示。任何 libfranka 故障后不自动恢复；先检查机器人、工装和环境，再重启程序。
+每次测试前：清空工作空间，把物理停止装置放在伸手可及处，显式使用 `--config config/first-motion.yaml`。程序必须先报告 XR 有效且 Grip 已松开，之后才出现按 `Enter` 的提示。任何 libfranka 故障后不自动恢复；先检查机器人、工装和环境，再重启程序。
 
 ## 稳定性分阶段验收
 
@@ -59,4 +59,4 @@ scripts/run_in_teleop_env.sh \
 
 - PICO 4 Ultra Enterprise：在头显 Business Settings 中关闭 Auto Sleep，并把 screen-off/system sleep 设为 Never。
 - 消费版 PICO 4 Ultra：当前 PC Service SDK 没有 headless tracking/keep-awake 接口。需要让镜片间距离传感器保持“佩戴”状态，同时确保外部追踪相机无遮挡；头显休眠后不能继续遥操作。
-- XR 恢复后，先完全松开 Grip，再重新按下 Grip 捕获新的相对参考；即使 release/press 之间又短暂断流，重新按下边沿也不会再被状态机丢弃。
+- XR 恢复首帧自动以“当前手柄位姿 ↔ 当前实测末端位姿”重捕获相对参考，丢弃断流期间的位移；Grip 一直按住时也可自动恢复 ACTIVE。
